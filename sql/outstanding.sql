@@ -1,4 +1,4 @@
-SET @tanggalNext := '2026-12-27';
+SET @tanggalNext := ?;
 SELECT
     -- Produk dan jaringan outlet
     tblproduk.kodeProduk AS produk,

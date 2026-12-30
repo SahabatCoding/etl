@@ -1,25 +1,26 @@
-# V1 Tahap 5 — Penentuan dan validasi tanggal posisi Outstanding
+# V1 Tahap 6 — Penarikan Outstanding per batch dari MySQL dan COPY ke PostgreSQL
 
-Tentukan tanggal posisi dan periksa apakah data tanggal tersebut sudah dimuat ke tabel PostgreSQL dari #4. Hanya status READY yang boleh dilanjutkan ke Tahap 6.
+Jalankan query utama sekali per tanggal posisi. Baca hasilnya bertahap dan kirim langsung ke `datamart_dev`, tabel `bronze_promas."Outstanding"`. Estimasi volume harian 1 juta baris.
 
 ## Pekerjaan
 
-- [ ] Tambahkan `APP_ENV`, `AS_OF_DATE`, dan `TIMEZONE` ke `.env` lokal dan `.env.example`. Baca melalui `config.py`. Gunakan `Asia/Jakarta` sebagai contoh zona waktu.
-- [ ] Buat `date_control.py`. Saat `development`, wajibkan `AS_OF_DATE` dalam format `YYYY-MM-DD` dan pastikan tanggal benar-benar ada di kalender.
-- [ ] Saat `production`, abaikan tanggal manual. Hitung H-1 berdasarkan tanggal hari ini di zona waktu yang dikonfigurasi.
-- [ ] Gunakan `EXISTS` dengan parameter tanggal untuk memeriksa `as_of_date` di `datamart_dev`, tabel `bronze_promas."Outstanding"`. Tutup koneksi meskipun pemeriksaan gagal.
-- [ ] Kembalikan tanggal posisi dan status agar Tahap 6 dapat memakai tanggal yang sama untuk `@tanggalNext` dan `as_of_date`.
-- [ ] Buat `test_date_control.py` untuk menguji kedua mode, pergantian tahun, tanggal tidak valid, dan semua status di bawah.
+- [ ] Tambahkan `BATCH_SIZE=50000` dan `MYSQL_READ_TIMEOUT=3600` (detik) ke `.env` lokal dan `.env.example`. Validasi keduanya sebagai bilangan bulat positif di `config.py`.
+- [ ] Di `main.py`, gunakan hasil pemeriksaan tanggal dari #5. Hanya READY yang boleh membuka koneksi MySQL. Hentikan proses jika SKIP atau FAILED.
+- [ ] Di `sql/outstanding.sql`, ganti tanggal statis dengan parameter. Gunakan tanggal yang sama untuk `@tanggalNext` dan `as_of_date`. Pertahankan logika bisnis dan pastikan pemetaan Tahap 3 tetap berfungsi.
+- [ ] Di `extract.py`, gunakan streaming cursor PyMySQL untuk membaca hasil SELECT per batch tanpa menampung seluruh hasil di RAM. Proses juga batch terakhir yang lebih kecil.
+- [ ] Sebelum COPY, cocokkan jumlah, nama, kapitalisasi, dan urutan 79 kolom hasil SELECT dengan `metadata/column_mapping.json`. Hentikan proses jika berbeda.
+- [ ] Di `load.py`, gunakan COPY melalui psycopg 3 dengan daftar kolom eksplisit. Gunakan satu transaksi PostgreSQL per tanggal dan nonaktifkan autocommit.
+- [ ] Tampilkan tanggal posisi, nomor batch, jumlah baris per batch, total sementara, durasi, dan hasil akhir. Jangan tampilkan data nasabah atau kredensial, termasuk saat terjadi error.
+- [ ] Tutup semua cursor dan koneksi saat proses berhasil, gagal, atau dihentikan.
 
-## Kriteria selesai
+## Batas Tahap 6
 
-- [ ] **READY** jika tanggal valid dan belum ada baris untuk tanggal tersebut.
-- [ ] **SKIP** jika minimal satu baris sudah ada untuk tanggal tersebut. Hentikan proses tanpa menarik ulang data.
-- [ ] **FAILED** jika konfigurasi tidak valid atau pemeriksaan PostgreSQL gagal. Hentikan proses dan tampilkan penyebab tanpa kredensial.
-- [ ] Semua tes lulus dan koneksi selalu ditutup.
+Selama pengujian, lakukan **rollback** setelah seluruh batch selesai maupun saat gagal. Jangan commit per batch atau menyimpan data permanen. Validasi jumlah baris dan duplikasi masuk Tahap 7. Commit setelah validasi masuk Tahap 8. Jangan gunakan CSV sementara, staging, retry, atau resume.
 
-## Batasan dan cara uji
+## Pengujian dan kriteria selesai
 
-Tahap ini hanya membaca status ketersediaan tanggal di PostgreSQL. Jangan mengakses MySQL, menjalankan query Outstanding, mengubah data, atau melakukan COPY. Gunakan simulasi untuk menguji tanggal yang sudah dimuat tanpa menambah data uji.
-
-Dari folder proyek di Windows, jalankan `.\.venv\Scripts\python.exe -m unittest test_date_control`, lalu `.\.venv\Scripts\python.exe date_control.py` untuk memeriksa tanggal sesuai konfigurasi lokal.
+- [ ] Buat `test_extract.py` dan `test_load.py`. Jalankan `.\.venv\Scripts\python.exe -m unittest` dari folder proyek. Unit test menggunakan simulasi tanpa koneksi produksi.
+- [ ] Buktikan SKIP dan FAILED tidak menjalankan query MySQL. Untuk READY, SELECT utama hanya dijalankan sekali meskipun ada beberapa batch.
+- [ ] Uji hasil kosong, batch penuh, batch terakhir lebih kecil, dan urutan kolom yang salah. Contoh 100.001 baris menghasilkan batch 50.000, 50.000, dan 1.
+- [ ] Uji COPY dengan data sintetis di PostgreSQL. Pastikan rollback tidak menyisakan baris uji, termasuk saat proses gagal di tengah batch.
+- [ ] Pastikan log membedakan COPY yang selesai lalu di-rollback dari data yang tersimpan permanen.

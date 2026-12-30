@@ -49,3 +49,15 @@ def read_config(prefix):
         "connect_timeout": 10,
         "autocommit": True,
     }
+
+
+def read_batch_config():
+    load_environment()
+
+    def positive_int(key):
+        value = os.getenv(key, "").strip()
+        if not value.isascii() or not value.isdigit() or int(value) < 1:
+            raise ConfigError(f"{key} harus bilangan bulat positif")
+        return int(value)
+
+    return positive_int("BATCH_SIZE"), positive_int("MYSQL_READ_TIMEOUT")
