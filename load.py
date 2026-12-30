@@ -1,13 +1,13 @@
 """Satu transaksi COPY per tanggal. Default hanya uji tanpa commit."""
 import logging
-from contextlib import closing
 from time import monotonic
 
 import psycopg
 from psycopg import sql
 
-from config import read_config
-from create_table import SCHEMA, TABLE
+from create_table import TABLE, ValidationError
+from partition import publish, qualified
+from staging import create_staging
 from validate import Validation
 
 
@@ -39,47 +39,58 @@ def commit(connection, report):
     logging.info("COMMITTED | Posisi %s", report.position)
 
 
-def copy_batches(names, batches, position, *, dry_run=True, table=TABLE):
-    if type(dry_run) is not bool:
-        raise ValueError("dry_run harus boolean")
+def copy_batches(connection, columns, batches, position, *, dry_run=True, replace=False, base=TABLE):
+    if type(dry_run) is not bool or type(replace) is not bool:
+        raise ValueError("Mode transaksi harus boolean")
+    if connection.autocommit:
+        raise ValueError("COPY membutuhkan transaksi")
     report = Validation(position)
-    target = sql.Identifier(SCHEMA, table)
-    statement = sql.SQL("COPY {} ({}) FROM STDIN").format(
-        target, sql.SQL(", ").join(map(sql.Identifier, names))
-    )
+    names = [col[0] for col in columns]
     date_index = names.index("as_of_date")
-    options = read_config("POSTGRES")
-    options["autocommit"] = False
-    with closing(psycopg.connect(**options)) as connection:
+    backup = None
+    step = "Persiapan staging"
+    try:
         try:
-            try:
-                with connection.cursor() as cursor:
+            with connection.cursor() as cursor:
+                stage = create_staging(cursor, position, columns, base)
+                target = qualified(stage)
+                statement = sql.SQL("COPY {} ({}) FROM STDIN").format(
+                    target, sql.SQL(", ").join(map(sql.Identifier, names))
+                )
+                step = "Streaming atau COPY"
+                start = monotonic()
+                for rows in batches:
+                    report.read_batch(rows, date_index)
+                    if report.error:
+                        break
+                    with cursor.copy(statement) as stream:
+                        for row in rows:
+                            stream.write_row(row)
+                    logging.info("Batch %03d | Baris %d | Total sementara %d | %.2f detik",
+                                 report.batch_count, len(rows), report.source, monotonic() - start)
                     start = monotonic()
-                    for rows in batches:
-                        report.read_batch(rows, date_index)
-                        if report.error:
-                            break
-                        with cursor.copy(statement) as stream:
-                            for row in rows:
-                                stream.write_row(row)
-                        logging.info("Batch %03d | Baris %d | Total sementara %d | %.2f detik",
-                                     report.batch_count, len(rows), report.source, monotonic() - start)
-                        start = monotonic()
-                    else:
-                        report.finish(cursor, target)
-            except psycopg.errors.UniqueViolation:
-                report.duplicate = True
-                report.error = "COPY menolak duplikasi as_of_date dan idGadai"
-            except Exception as error:
-                step = "COUNT PostgreSQL" if report.complete else "Streaming atau COPY"
-                report.error = f"{step} gagal ({type(error).__name__})"
-            report.log()
-        except BaseException:
-            rollback(connection, report)
-            raise
-
-        if report.passed and not dry_run:
-            commit(connection, report)
-        else:
-            rollback(connection, report)
+                else:
+                    step = "COUNT PostgreSQL"
+                    report.finish(cursor, target)
+                if report.passed:
+                    step = "Attach dan verifikasi induk"
+                    backup = publish(cursor, stage, position, report.source, replace=replace, base=base)
+                    logging.info("ATTACH terverifikasi dalam transaksi | %s", position)
+        except psycopg.errors.UniqueViolation:
+            report.duplicate = True
+            report.error = "COPY menolak duplikasi as_of_date dan idGadai"
+        except ValidationError as error:
+            report.error = str(error)
+        except Exception as error:
+            report.error = f"{step} gagal ({type(error).__name__})"
+        report.log()
+    except BaseException:
+        rollback(connection, report)
+        raise
+    if report.passed and not dry_run:
+        commit(connection, report)
+        if backup:
+            logging.info("Backup partisi lama: %s", backup)
+    else:
+        rollback(connection, report)
     return report

@@ -1,7 +1,7 @@
 """Validasi dengan batch sintetis tanpa koneksi database."""
 import unittest
 from datetime import date
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import psycopg
 
@@ -13,19 +13,19 @@ class ValidationTests(unittest.TestCase):
         self.position = date(2026, 12, 27)
         self.names = ["as_of_date", "idGadai"]
         self.rows = [(self.position, 1), (self.position, 2)]
-        self.enterContext(patch("load.read_config", return_value={}))
-        self.conn = self.enterContext(patch("load.psycopg.connect")).return_value
+        self.conn = MagicMock(autocommit=False)
+        self.enterContext(patch("load.create_staging", return_value="stg_test"))
+        self.enterContext(patch("load.publish", return_value=None))
         self.cursor = self.conn.cursor.return_value.__enter__.return_value
 
     def run_copy(self, batches, count):
         self.cursor.fetchone.return_value = (count,)
         with self.assertLogs(level="INFO") as logs:
-            result = copy_batches(self.names, batches, self.position)
+            result = copy_batches(self.conn, [(n,) for n in self.names], batches, self.position)
         self.logs = " ".join(logs.output)
         self.assertIn("PASSED" if result.passed else "FAILED", self.logs)
         self.conn.rollback.assert_called_once()
         self.conn.commit.assert_not_called()
-        self.conn.close.assert_called_once()
         return result
 
     def test_count_before_rollback(self):

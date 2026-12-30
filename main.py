@@ -1,4 +1,4 @@
-"""ETL Outstanding Tahap 9. Mode uji aktif secara default."""
+"""ETL Outstanding V2 Tahap 2. Mode uji aktif secara default."""
 import argparse
 import logging
 
@@ -7,9 +7,9 @@ from time import monotonic
 import psutil
 
 import mapping
-from config import ConfigError, read_batch_config, read_dry_run
-from create_table import load_columns
-from date_control import check_date
+from config import ConfigError, read_batch_config, read_dry_run, read_replace
+from create_table import ValidationError, load_columns
+from date_control import locked_date, resolve_date
 from extract import ColumnMismatch, batches, open_source
 from load import CommitUnknown, copy_batches
 
@@ -25,19 +25,23 @@ def main(limit=None):
             if not dry_run or type(limit) is not int or limit <= 0:
                 raise ConfigError("--limit hanya untuk DRY_RUN=true dan harus positif")
             logging.info("Batas hasil uji %d", limit)
-        check = check_date()
-        logging.info("%s | Tanggal posisi %s | %s", check.status, check.as_of_date, check.reason)
-        if check.status != "READY":
-            return 0 if check.status == "SKIP" else 1
+        position = resolve_date()
+        replace = read_replace()
+        with locked_date(position, replace) as (connection, check):
+            logging.info("%s | Tanggal posisi %s | %s", check.status, position, check.reason)
+            if check.status not in ("READY", "REPLACE"):
+                return 0 if check.status == "SKIP" else 1
 
-        step = "konfigurasi dan mapping"
-        size, timeout = read_batch_config()
-        names = [column[0] for column in load_columns(mapping.OUTPUT)]
-        logging.info("Batch %d | Kolom %d", size, len(names))
-        step = "query MySQL"
-        with open_source(check.as_of_date, names, timeout, limit=limit) as cursor:
-            step = "pembacaan batch dan COPY"
-            report = copy_batches(names, batches(cursor, size), check.as_of_date, dry_run=dry_run)
+            step = "konfigurasi dan mapping"
+            size, timeout = read_batch_config()
+            columns = load_columns(mapping.OUTPUT)
+            names = [column[0] for column in columns]
+            logging.info("Batch %d | Kolom %d", size, len(names))
+            step = "query MySQL"
+            with open_source(position, names, timeout, limit=limit) as cursor:
+                step = "COPY ke staging dan attach"
+                report = copy_batches(connection, columns, batches(cursor, size), position,
+                                      dry_run=dry_run, replace=check.status == "REPLACE")
         if not report.passed:
             logging.error("FAILED | Validasi gagal | %s", report.transaction)
             return 1
@@ -53,7 +57,7 @@ def main(limit=None):
         logging.error("UNKNOWN | Periksa data tanggal %s sebelum menarik ulang. Tidak ada retry otomatis.",
                       check.as_of_date)
         return 2
-    except (ConfigError, ColumnMismatch) as error:
+    except (ConfigError, ColumnMismatch, ValidationError) as error:
         logging.error("FAILED | %s", error)
     except KeyboardInterrupt:
         logging.warning("FAILED | Dihentikan saat %s", step)

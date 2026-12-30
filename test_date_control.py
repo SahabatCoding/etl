@@ -9,28 +9,27 @@ import date_control as app
 
 class DateControlTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, APP_ENV="development",
+        self.enterContext(patch.dict(os.environ, APP_ENV="development", REPLACE_PARTITION="false",
                                      AS_OF_DATE="2026-12-27", TIMEZONE="Asia/Jakarta"))
         self.enterContext(patch("config.load_dotenv"))
         self.config = self.enterContext(patch.object(app, "read_config", return_value={}))
         self.connect = self.enterContext(patch.object(app.psycopg, "connect"))
         self.connection = self.connect.return_value
         self.cursor = self.connection.cursor.return_value.__enter__.return_value
-        self.cursor.fetchone.return_value = (False,)
+        self.cursor.fetchone.return_value = (True,)
+        self.current = self.enterContext(patch("date_control.current_day", return_value=(None, False)))
 
     def test_ready(self):
         result = app.check_date()
         self.assertEqual(result.status, "READY")
         self.assertEqual(result.as_of_date, date(2026, 12, 27))
         self.config.assert_called_once_with("POSTGRES")
-        query, params = self.cursor.execute.call_args.args
-        self.assertIn("SELECT EXISTS", query)
-        self.assertIn('bronze_promas."Outstanding" WHERE as_of_date = %s', query)
-        self.assertEqual(params, (result.as_of_date,))
+        self.current.assert_called_once_with(self.cursor, result.as_of_date, "Outstanding")
+        self.assertFalse(self.connect.call_args.kwargs["autocommit"])
         self.connection.close.assert_called_once()
 
     def test_skip(self):
-        self.cursor.fetchone.return_value = (True,)
+        self.current.return_value = (42, True)
         result = app.check_date()
         self.assertEqual(result.status, "SKIP")
         self.assertEqual(result.as_of_date, date(2026, 12, 27))

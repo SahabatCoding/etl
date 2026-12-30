@@ -1,13 +1,15 @@
-"""Tahap 5: hanya READY yang boleh dilanjutkan ke penarikan."""
+"""Kunci tanggal dan pilih READY, SKIP, atau REPLACE."""
 import logging
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta
 from typing import NamedTuple
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
 
-from config import ConfigError, read_config, read_date_config
+from config import ConfigError, read_config, read_date_config, read_replace
+from create_table import SCHEMA, TABLE
+from partition import current_day
 
 
 class DateCheck(NamedTuple):
@@ -34,32 +36,43 @@ def resolve_date():
     return datetime.now(zone).date() - timedelta(days=1)
 
 
+def decide(position, filled, replace):
+    if not filled:
+        return DateCheck("READY", position, "Siapkan partisi baru")
+    if replace:
+        return DateCheck("REPLACE", position, "Ganti partisi setelah validasi")
+    return DateCheck("SKIP", position, "Data tanggal ini sudah tersedia")
+
+
+@contextmanager
+def locked_date(position, replace, base=TABLE):
+    options = read_config("POSTGRES")
+    options["autocommit"] = False
+    with closing(psycopg.connect(**options)) as connection:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s), %s)",
+                           (f"{SCHEMA}.{base}", position.toordinal()))
+            if cursor.fetchone() != (True,):
+                check = DateCheck("FAILED", position, "Tanggal sedang diproses")
+            else:
+                cursor.execute("SET LOCAL lock_timeout = '5s'")
+                cursor.execute("SET LOCAL DateStyle = 'ISO, YMD'")
+                _, filled = current_day(cursor, position, base)
+                check = decide(position, filled, replace)
+        # Commit/rollback di load.py. Tutup koneksi juga melepas kunci saat SKIP.
+        yield connection, check
+
+
 def check_date():
     position = None
     try:
         position = resolve_date()
-        with closing(psycopg.connect(**read_config("POSTGRES"))) as connection:
-            with connection.cursor() as cursor:
-                cursor.execute("""
-                    SELECT EXISTS (
-                        SELECT 1 FROM bronze_promas."Outstanding" WHERE as_of_date = %s
-                    )
-                """, (position,))
-                row = cursor.fetchone()
-    except ConfigError as error:
+        with locked_date(position, read_replace()) as (_, check):
+            return check
+    except ValueError as error:
         return DateCheck("FAILED", position, str(error))
     except psycopg.Error as error:
-        # Pesan mentah driver bisa berisi detail koneksi.
-        reason = f"PostgreSQL {type(error).__name__}"
-        if error.sqlstate:
-            reason += f" (SQLSTATE {error.sqlstate})"
-        return DateCheck("FAILED", position, reason)
-
-    if not row or not isinstance(row[0], bool):
-        return DateCheck("FAILED", position, "Hasil EXISTS tidak valid")
-    if row[0]:
-        return DateCheck("SKIP", position, "Data tanggal ini sudah tersedia")
-    return DateCheck("READY", position, "Tanggal siap ditarik")
+        return DateCheck("FAILED", position, f"PostgreSQL {type(error).__name__}")
 
 
 def main():

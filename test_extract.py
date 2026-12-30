@@ -15,10 +15,12 @@ from validate import Validation
 class ExtractTests(unittest.TestCase):
     def setUp(self):
         self.position = date(2026, 12, 27)
-        self.check = self.enterContext(patch("main.check_date"))
-        self.check.return_value = DateCheck("READY", self.position, "test")
+        self.lock = self.enterContext(patch("main.locked_date"))
+        self.check = self.lock.return_value.__enter__
+        self.enterContext(patch("main.resolve_date", return_value=self.position))
+        self.check.return_value = (None, DateCheck("READY", self.position, "test"))
         self.enterContext(patch("config.load_environment"))
-        self.enterContext(patch.dict(os.environ, DRY_RUN="true", BATCH_SIZE="50000", MYSQL_READ_TIMEOUT="3600"))
+        self.enterContext(patch.dict(os.environ, REPLACE_PARTITION="false", DRY_RUN="true", BATCH_SIZE="50000", MYSQL_READ_TIMEOUT="3600"))
         self.enterContext(patch("main.load_columns", return_value=[(n,) for n in mapping.EXPECTED]))
         self.enterContext(patch("extract.read_config", return_value={}))
         self.connect = self.enterContext(patch("extract.pymysql.connect"))
@@ -28,7 +30,7 @@ class ExtractTests(unittest.TestCase):
 
     def test_skip_and_failure(self):
         for status, code in [("SKIP", 0), ("FAILED", 1)]:
-            self.check.return_value = DateCheck(status, self.position, "test")
+            self.check.return_value = (None, DateCheck(status, self.position, "test"))
             self.assertEqual(main.main(), code)
         self.connect.assert_not_called()
         self.copy.assert_not_called()
@@ -36,7 +38,9 @@ class ExtractTests(unittest.TestCase):
     def test_one_select_three_batches(self):
         lengths = []
 
-        def consume(names, batches, position, *, dry_run):
+        def consume(connection, columns, batches, position, *, dry_run, replace):
+            self.assertFalse(replace)
+            names = [c[0] for c in columns]
             self.assertTrue(dry_run)
             self.assertEqual(position, self.position)
             self.assertEqual(names, mapping.EXPECTED)
@@ -140,3 +144,19 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(session.args[1], (3600,))
         self.assertTrue(query.args[0].endswith("GROUP BY trans_payctrl.idGadai\nLIMIT 1000"))
         self.assertTrue(self.copy.call_args.kwargs["dry_run"])
+
+    def test_replace_enabled(self):
+        os.environ["REPLACE_PARTITION"] = "true"
+        self.check.return_value = (None, DateCheck("REPLACE", self.position, "test"))
+        self.copy.return_value = Validation(self.position, source=1, destination=1, complete=True,
+                                            duplicate=False, transaction="ROLLED BACK")
+        self.assertEqual(main.main(), 0)
+        self.lock.assert_called_once_with(self.position, True)
+        self.assertTrue(self.copy.call_args.kwargs["replace"])
+
+    def test_bad_replace_stops_before_mysql(self):
+        os.environ["REPLACE_PARTITION"] = "yes"
+        with self.assertLogs(level="ERROR"):
+            self.assertEqual(main.main(), 1)
+        self.lock.assert_not_called()
+        self.connect.assert_not_called()

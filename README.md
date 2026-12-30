@@ -1,6 +1,6 @@
-# ETL Outstanding V2 - Tahap 1
+# ETL Outstanding V2 - Tahap 2
 
-Program Python ini menyalin satu snapshot pinjaman per tanggal dari MySQL ke PostgreSQL `datamart_dev`, tabel `bronze_promas."Outstanding"`. Kunci uniknya adalah pasangan `as_of_date` dan `idGadai`. Gunakan satu proses per tanggal. Pemeriksaan READY tidak mengunci tanggal untuk proses lain.
+Program Python ini menyalin satu snapshot pinjaman per tanggal dari MySQL ke PostgreSQL `datamart_dev`, tabel `bronze_promas."Outstanding"`. Kunci uniknya adalah pasangan `as_of_date` dan `idGadai`. Program mengunci pasangan tabel dan tanggal selama transaksi. Proses kedua untuk tanggal yang sama berhenti sebelum membuka MySQL. Pemeriksaan mandiri date_control.py melepas kunci saat selesai.
 
 ## Instalasi
 
@@ -25,6 +25,7 @@ Isi host, port, database, pengguna dan password kedua koneksi di `.env`. Gunakan
 | TIMEZONE | Contoh `Asia/Jakarta`. |
 | BATCH_SIZE | Jumlah baris sekali baca, biasanya 50000. Bukan batas total hasil. |
 | MYSQL_READ_TIMEOUT | Batas waktu tunggu baca MySQL dalam detik, contoh 3600. Sesi ETL juga meminta waktu kirim paling sedikit sebesar nilai ini hingga 3600 detik, tanpa menurunkan nilai server atau mengubah konfigurasi global. |
+| REPLACE_PARTITION | Default `false` melewati tanggal yang berisi data. Gunakan `true` hanya untuk penarikan ulang yang diminta. |
 | DRY_RUN | Pakai huruf kecil. `true` untuk rollback, `false` untuk commit setelah validasi. Default jika belum diatur adalah `true`. |
 
 ## Persiapan sebelum penarikan pertama
@@ -57,28 +58,33 @@ Tanpa `--apply`, migrasi hanya memeriksa kesiapan. Jika hak akses khusus, depend
 
 Saat diterapkan, migrasi meminta kunci eksklusif tanpa menunggu. Pembacaan dan penulisan lain dapat tertahan selama transaksi. Skrip membuat induk sementara dan satu partisi per tanggal historis, lalu membandingkan jumlah per hari, isi 79 kolom, lokasi fisik baris, dan hak akses. Jika validasi gagal sebelum commit, transaksi dibatalkan. Jika berhasil, tabel asli tetap tersedia sebagai `bronze_promas."Outstanding_v1_backup"`. Backup ini tidak ikut menerima data baru. Menjalankan ulang migrasi pada induk yang sudah ada hanya memeriksa struktur dan partisi berisi data.
 
-## Menyiapkan tanggal baru
+## Staging dan partisi otomatis
 
-Sebelum menjalankan `main.py` untuk tanggal READY, sediakan partisi tanggal tersebut. Contoh untuk 26 Desember 2026.
+Untuk tanggal baru, jalankan ETL tanpa membuat partisi manual. Gunakan akun pemilik induk dan partisi dengan izin CREATE di schema tujuan. COPY mengisi staging per batch. Setelah jumlah, tanggal, dan keunikan valid, PostgreSQL memasang staging sebagai partisi harian tanpa menyalin ulang. Program memeriksa jumlah dan lokasi baris lewat induk sebelum commit.
 
-```powershell
-.\.venv\Scripts\python.exe partition.py 2026-12-26
-```
+Partisi lama tetap terhubung selama penarikan. Saat pertukaran, pembacaan induk dapat tertahan sebentar. Jika partisi lama kosong, program tetap mengarsipkannya. Nama backup mengikuti pola `Outstanding_YYYYMMDD_bak_<id unik>`. Backup terlepas dari induk dan memerlukan ruang disk. Backup V1 tetap terpisah. Tidak ada penghapusan otomatis. Jika validasi, attach, atau pemeriksaan akhir gagal, rollback mengembalikan keadaan awal.
 
-Gunakan tanggal yang ditampilkan `date_control.py`. Perintah ini membuat partisi kosong jika belum ada atau memeriksa induk dan batas partisi yang sudah ada. Partisi mencakup satu hari hingga sebelum tanggal berikutnya. Pembuatan partisi terpisah dari transaksi COPY. Tanpa partisi yang sesuai, PostgreSQL akan menolak COPY. Staging dan attach otomatis masuk V2 Tahap 2.
+### Menarik ulang satu tanggal
+
+1. Tentukan tanggal manual dengan `APP_ENV=development` dan `AS_OF_DATE=YYYY-MM-DD`. Simpan pengaturan awal agar bisa dipulihkan. Jangan jalankan jadwal lain dengan konfigurasi replace.
+2. Set `REPLACE_PARTITION=true` dan `DRY_RUN=true`. Jalankan `.\.venv\Scripts\python.exe date_control.py`. Pastikan tanggal benar dan status REPLACE. READY berarti akan mengisi tanggal baru atau kosong.
+3. Jalankan `.\.venv\Scripts\python.exe main.py`. Dry run juga menguji pertukaran lalu membatalkannya. Pastikan hasil PASSED dan ROLLED BACK. Data lama harus tetap tersedia.
+4. Untuk penggantian permanen yang memang diminta, set `DRY_RUN=false` dan jalankan kembali tanpa `--limit`. Periksa COMMITTED, nama backup, dan jumlah baris dari sesi lain.
+5. Segera kembalikan `REPLACE_PARTITION=false`, `DRY_RUN=true`, serta mode dan tanggal semula, termasuk jika proses gagal. Jika status UNKNOWN, periksa data sebelum mengulang. Pastikan tidak ada variabel lingkungan proses yang menimpa file.
 
 ## Pengujian
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest
 .\.venv\Scripts\python.exe integration_copy.py
+.\.venv\Scripts\python.exe integration_staging.py
 ```
 
 Unit test tidak membuka database. Uji pemetaan lokal dapat dilewati otomatis bila metadata belum tersedia. Uji integrasi memakai PostgreSQL, membuat tabel uji unik dari struktur Outstanding, memeriksa hasil lewat koneksi kedua, lalu menghapus tabel uji.
 
 ## Menjalankan ETL
 
-Pilih waktu sepi dan pastikan tanggal berstatus READY. Dengan `DRY_RUN=true`, jalankan satu per satu. Periksa hasil dan rollback sebelum melanjutkan.
+Pilih waktu sepi, gunakan `REPLACE_PARTITION=false`, dan pastikan tanggal berstatus READY. Dengan `DRY_RUN=true`, jalankan satu per satu. Periksa hasil dan rollback sebelum melanjutkan.
 
 ```powershell
 .\.venv\Scripts\python.exe main.py --limit 1000
@@ -103,6 +109,7 @@ WHERE as_of_date = DATE '2026-12-27';
 | Status | Arti dan tindakan |
 |---|---|
 | READY | Belum ada baris pada tanggal tersebut. Penarikan dapat dimulai. |
+| REPLACE | Tanggal berisi data dan penggantian diminta. Partisi lama diarsipkan hanya jika commit berhasil. |
 | SKIP | Sedikitnya satu baris sudah ada. MySQL tidak dibuka. Periksa kelengkapan secara terpisah jika sebelumnya ada gangguan. |
 | PASSED | Jumlah sumber dan tujuan sama serta positif, tanggal sesuai dan tidak ada pelanggaran UNIQUE. Status ini belum membuktikan commit. |
 | ROLLED BACK | Perubahan dibatalkan. Ini hasil normal untuk dry run. |

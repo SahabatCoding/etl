@@ -8,13 +8,16 @@ from psycopg import sql
 
 import mapping
 from config import read_config
-from create_table import SCHEMA, TABLE, load_columns
+from create_table import SCHEMA, create_statement, load_columns
+from partition import ensure_day
+from date_control import locked_date
 from load import copy_batches
 
 
 def run():
-    names = [column[0] for column in load_columns(mapping.OUTPUT)]
-    table = "etl_test_" + uuid4().hex
+    columns = load_columns(mapping.OUTPUT)
+    names = [column[0] for column in columns]
+    table = "etl_test_" + uuid4().hex[:12]
     target = sql.Identifier(SCHEMA, table)
     position = date(2000, 1, 2)
     previous = date(2000, 1, 1)
@@ -27,9 +30,10 @@ def run():
     # Koneksi pemeriksa terpisah dari transaksi COPY. Tabel TEMP tidak terlihat
     # lintas koneksi, jadi buat tabel unik dan hapus hanya tabel milik tes ini.
     with psycopg.connect(**read_config("POSTGRES")) as observer:
-        observer.execute(sql.SQL("CREATE TABLE {} (LIKE {} INCLUDING ALL)").format(
-            target, sql.Identifier(SCHEMA, TABLE)))
+        observer.execute(create_statement(columns, table))
         try:
+            with observer.transaction(), observer.cursor() as cur:
+                ensure_day(cur, previous, parent=table, base=table)
             observer.execute(sql.SQL(
                 'INSERT INTO {} (as_of_date, "tanggalCair", "idGadai") VALUES (%s, %s, 1)'
             ).format(target), (previous, previous))
@@ -51,7 +55,10 @@ def run():
             ]
             for label, batches, dry_run, passed in cases:
                 logging.info("Skenario: %s", label)
-                result = copy_batches(names, batches, position, dry_run=dry_run, table=table)
+                with locked_date(position, False, table) as (connection, check):
+                    if check.status != "READY":
+                        raise RuntimeError("Tanggal uji tidak siap")
+                    result = copy_batches(connection, columns, batches, position, dry_run=dry_run, base=table)
                 committed = passed and not dry_run
                 verify([1, 2, 3] if committed else [])
                 expected = "COMMITTED" if committed else "ROLLED BACK"

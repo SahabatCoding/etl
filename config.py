@@ -63,9 +63,17 @@ def read_batch_config():
     return positive_int("BATCH_SIZE"), positive_int("MYSQL_READ_TIMEOUT")
 
 
-def read_dry_run():
+def read_flag(key, default):
     load_environment()
-    value = os.getenv("DRY_RUN", "true")
+    value = os.getenv(key, default)
     if value not in ("true", "false"):
-        raise ConfigError("DRY_RUN harus true atau false")
+        raise ConfigError(f"{key} harus true atau false")
     return value == "true"
+
+
+def read_dry_run():
+    return read_flag("DRY_RUN", "true")
+
+
+def read_replace():
+    return read_flag("REPLACE_PARTITION", "false")

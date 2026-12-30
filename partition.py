@@ -1,5 +1,6 @@
 """Pembuatan dan verifikasi partisi harian dalam transaksi pemanggil."""
 import argparse
+from uuid import uuid4
 from datetime import date, timedelta
 
 import psycopg
@@ -43,6 +44,57 @@ def ensure_day(cursor, day, *, parent=TABLE, base=TABLE):
                  sql.Literal(day + timedelta(days=1))))
     check_partition(cursor, parent_id, name, day)
     return name
+
+
+def current_day(cursor, day, base=TABLE):
+    parent = parent_oid(cursor, base)
+    if not parent:
+        raise ValidationError("Induk tidak ditemukan")
+    name = day_name(day, base)
+    existing = relation(cursor, name)
+    if not existing:
+        return None, False
+    check_partition(cursor, parent, name, day)
+    cursor.execute(sql.SQL("SELECT EXISTS (SELECT 1 FROM {})").format(qualified(name)))
+    return existing[0], cursor.fetchone()[0]
+
+
+def attach(cursor, base, name, day):
+    cursor.execute(sql.SQL(
+        "ALTER TABLE {} ATTACH PARTITION {} FOR VALUES FROM ({}) TO ({})"
+    ).format(qualified(base), qualified(name), sql.Literal(day),
+             sql.Literal(day + timedelta(days=1))))
+
+
+def publish(cursor, stage, day, expected_count, *, replace, base=TABLE):
+    name = day_name(day, base)
+    # Tahan kunci DDL hanya saat pertukaran. Baca ulang kondisi sebelum DETACH.
+    cursor.execute(sql.SQL("LOCK TABLE ONLY {} IN ACCESS EXCLUSIVE MODE").format(qualified(base)))
+    if relation(cursor, name):
+        cursor.execute(sql.SQL("LOCK TABLE ONLY {} IN ACCESS EXCLUSIVE MODE").format(qualified(name)))
+    old_id, filled = current_day(cursor, day, base)
+    if filled and not replace:
+        raise ValidationError("Partisi sudah berisi data. Replace tidak diminta.")
+    backup = None
+    if old_id:
+        backup = f"{name}_bak_{uuid4().hex[:16]}"
+        cursor.execute(sql.SQL("ALTER TABLE {} DETACH PARTITION {}").format(
+            qualified(base), qualified(name)))
+        cursor.execute(sql.SQL("ALTER TABLE {} RENAME TO {}").format(
+            qualified(name), sql.Identifier(backup)))
+        if relation(cursor, backup)[0] != old_id:
+            raise ValidationError("Backup tidak sesuai")
+    stage_id = relation(cursor, stage)[0]
+    cursor.execute(sql.SQL("ALTER TABLE {} RENAME TO {}").format(
+        qualified(stage), sql.Identifier(name)))
+    attach(cursor, base, name, day)
+    check_partition(cursor, parent_oid(cursor, base), name, day)
+    cursor.execute(sql.SQL(
+        "SELECT tableoid, count(*) FROM {} WHERE as_of_date = %s GROUP BY tableoid"
+    ).format(qualified(base)), (day,))
+    if cursor.fetchall() != [(stage_id, expected_count)]:
+        raise ValidationError("Verifikasi hasil melalui induk gagal")
+    return backup
 
 
 if __name__ == "__main__":

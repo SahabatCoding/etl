@@ -47,3 +47,11 @@ Validasi teknis lulus untuk volume aktual 346.627 baris. Kapasitas satu juta bar
 - Migrasi aktual berhasil dalam satu transaksi. Koneksi terpisah memverifikasi kesamaan 79 kolom induk dengan backup, hak akses, jumlah per tanggal dan lokasi fisik. Seluruh 346.627 baris berada di `Outstanding_20261227` dengan 346.627 kontrak unik. Batas bawah 2026-12-27 termasuk, batas atas 2026-12-28 tidak termasuk.
 - Tabel asli tersedia sebagai `Outstanding_v1_backup`. Eksekusi ulang migrasi tidak menambah baris atau partisi. Tidak ada penarikan MySQL dalam pengujian ini.
 - Kontrol tanggal setelah migrasi menghasilkan SKIP untuk 2026-12-27 dan READY untuk 2026-12-26. READY memeriksa keberadaan data saja. Tanggal 26 belum memiliki partisi.
+
+## V2 Tahap 2 - Staging, attach dan replace
+
+- 93 unit test lulus. Pengujian mencakup validasi konfigurasi, penghentian sebelum membuka MySQL, penguncian tanggal, transaksi, dan penolakan commit untuk hasil terbatas.
+- Uji integrasi PostgreSQL di induk sintetis terpisah lulus. Proses kedua untuk tanggal yang terkunci ditolak. Tanggal baru dapat diisi tanpa membuat partisi manual. Partisi kosong berhasil diganti dan diarsipkan.
+- Koneksi pemeriksa terpisah melihat satu partisi aktif per tanggal. Dua kali replace menyimpan dua backup berbeda. Data tanggal pembanding tetap utuh dan tidak ada staging tersisa.
+- Hasil FAILED pada duplikasi dan simulasi gangguan setelah DETACH memang diharapkan. Rollback mempertahankan partisi semula. Dry run juga mengembalikan keadaan sebelum pengujian.
+- Uji regresi integration_copy.py dan integration_partition.py lulus. Pengujian date_control.py pada 2026-12-27 menghasilkan SKIP dengan replace nonaktif dan REPLACE saat diaktifkan hanya untuk proses pemeriksaan. Tidak ada penarikan MySQL maupun penggantian partisi asli.
