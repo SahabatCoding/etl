@@ -1,0 +1,22 @@
+# ETL Outstanding
+
+Kerjakan per tahap. Lanjut setelah tahap sebelumnya berhasil. Gunakan bahasa yang mudah dipahami junior programmer.
+
+## V1
+
+1. Konfigurasi `.env` dan tes koneksi MySQL produksi serta PostgreSQL. Gunakan Python, python-dotenv, PyMySQL, psycopg 3, logging dan datetime. Development di Windows, produksi di Linux.
+2. Baca struktur dan tipe data kedua database.
+3. Petakan tipe data hasil query. Pertahankan query asli dan kapitalisasi nama kolom MySQL. Tambahkan `idGadai` dan `as_of_date`.
+4. Buat otomatis tabel `bronze_promas."Outstanding"` di database `datamart_dev` jika belum ada. Gunakan kunci unik gabungan `as_of_date` dan `idGadai`.
+5. Gunakan tanggal manual dari `.env` saat development dan H-1 otomatis saat produksi. Hentikan jika tanggal tersebut sudah dimuat.
+6. Jalankan query sekali per tanggal. Baca dengan streaming cursor per 50.000 baris dan gunakan COPY langsung ke PostgreSQL. Estimasi 1 juta baris per hari.
+7. Validasi jumlah baris dan duplikasi.
+8. Gunakan satu transaksi PostgreSQL per tanggal. Commit setelah semua batch lolos validasi. Rollback jika gagal.
+9. Uji V1.
+
+## V2
+
+1. Siapkan parent table dan partition harian berdasarkan `as_of_date`.
+2. COPY ke staging, validasi, lalu attach partition. Replace hanya untuk penarikan ulang yang diminta, tanpa duplikasi tanggal.
+3. Tambahkan retry otomatis dan resume batch.
+4. Tambahkan tabel monitoring ETL dan penjadwalan otomatis di Linux.
