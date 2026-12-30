@@ -18,7 +18,7 @@ class ExtractTests(unittest.TestCase):
         self.check = self.enterContext(patch("main.check_date"))
         self.check.return_value = DateCheck("READY", self.position, "test")
         self.enterContext(patch("config.load_environment"))
-        self.enterContext(patch.dict(os.environ, BATCH_SIZE="50000", MYSQL_READ_TIMEOUT="3600"))
+        self.enterContext(patch.dict(os.environ, DRY_RUN="true", BATCH_SIZE="50000", MYSQL_READ_TIMEOUT="3600"))
         self.enterContext(patch("main.load_columns", return_value=[(n,) for n in mapping.EXPECTED]))
         self.enterContext(patch("extract.read_config", return_value={}))
         self.connect = self.enterContext(patch("extract.pymysql.connect"))
@@ -36,18 +36,19 @@ class ExtractTests(unittest.TestCase):
     def test_one_select_three_batches(self):
         lengths = []
 
-        def consume(names, batches, position):
+        def consume(names, batches, position, *, dry_run):
+            self.assertTrue(dry_run)
             self.assertEqual(position, self.position)
             self.assertEqual(names, mapping.EXPECTED)
             lengths.extend(map(len, batches))
             return Validation(position, batch_count=3, source=sum(lengths),
-                              destination=sum(lengths), duplicate=False, complete=True)
+                              destination=sum(lengths), duplicate=False, complete=True, transaction="ROLLED BACK")
 
         self.copy.side_effect = consume
         self.cursor.fetchmany.side_effect = [[()] * 50000, [()] * 50000, [()], []]
         with self.assertLogs(level="INFO") as logs:
             self.assertEqual(main.main(), 0)
-        self.assertIn("ROLLBACK", str(logs.output))
+        self.assertIn("ROLLED BACK", str(logs.output))
         self.assertEqual(lengths, [50000, 50000, 1])
         self.assertEqual(self.connect.call_args.kwargs["read_timeout"], 3600)
         self.assertIs(self.connect.call_args.kwargs["cursorclass"], extract.pymysql.cursors.SSCursor)
@@ -59,8 +60,9 @@ class ExtractTests(unittest.TestCase):
         self.connect.return_value.close.assert_called_once()
 
     def test_validation_failure_stops_main(self):
-        self.copy.return_value = Validation(self.position, error="Sumber kosong")
-        self.assertEqual(main.main(), 1)
+        self.copy.return_value = Validation(self.position, error="Sumber kosong", transaction="ROLLED BACK")
+        with self.assertLogs(level="ERROR"):
+            self.assertEqual(main.main(), 1)
         self.connect.return_value.close.assert_called_once()
 
     def test_empty_and_exact_batch(self):
@@ -89,3 +91,33 @@ class ExtractTests(unittest.TestCase):
             self.assertEqual(main.main(), 1)
         self.assertNotIn("dummy-secret", str(logs.output))
         self.connect.return_value.close.assert_called_once()
+
+    def test_default_dry_run(self):
+        del os.environ["DRY_RUN"]
+        self.assertTrue(config.read_dry_run())
+
+    def test_invalid_mode(self):
+        for value in ("1", "yes", "", "falsee"):
+            with patch.dict(os.environ, DRY_RUN=value), self.assertLogs(level="ERROR"):
+                self.assertEqual(main.main(), 1)
+        self.connect.assert_not_called()
+        self.check.assert_not_called()
+
+    def test_success_after_commit(self):
+        os.environ["DRY_RUN"] = "false"
+        self.copy.return_value = Validation(self.position, source=2, destination=2, complete=True,
+                                            duplicate=False, transaction="COMMITTED")
+        with self.assertLogs(level="INFO") as logs:
+            self.assertEqual(main.main(), 0)
+        self.assertFalse(self.copy.call_args.kwargs["dry_run"])
+        self.assertIn("SUCCESS", str(logs.output))
+
+    def test_unknown_no_retry(self):
+        os.environ["DRY_RUN"] = "false"
+        self.copy.side_effect = main.CommitUnknown()
+        with self.assertLogs(level="INFO") as logs:
+            self.assertEqual(main.main(), 2)
+        self.copy.assert_called_once()
+        self.connect.return_value.close.assert_called_once()
+        self.assertIn("UNKNOWN", str(logs.output))
+        self.assertNotIn("SUCCESS", str(logs.output))

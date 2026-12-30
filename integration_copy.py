@@ -1,53 +1,68 @@
-"""Uji integrasi manual Tahap 7 di datamart_dev. Tidak membuka MySQL."""
+"""Uji transaksi di tabel khusus dengan data sintetis, tanpa koneksi MySQL."""
 import logging
 from datetime import date
+from uuid import uuid4
 
 import psycopg
+from psycopg import sql
 
 import mapping
 from config import read_config
-from create_table import load_columns
+from create_table import SCHEMA, TABLE, load_columns
 from load import copy_batches
 
 
 def run():
     names = [column[0] for column in load_columns(mapping.OUTPUT)]
-    position = date(2000, 1, 1)
-    ids = [-2000000001, -2000000002, -2000000003]
+    table = "etl_test_" + uuid4().hex
+    target = sql.Identifier(SCHEMA, table)
+    position = date(2000, 1, 2)
+    previous = date(2000, 1, 1)
 
-    def synthetic_row(key):
-        data = {"tanggalCair": position, "as_of_date": position, "idGadai": key,
+    def row(day, key):
+        data = {"tanggalCair": day, "as_of_date": day, "idGadai": key,
                 "produk": "TEST", "pokokAwal": 123.45, "alamatKtp": "Uji\tCOPY\n"}
         return tuple(data.get(name) for name in names)
 
-    def verify_empty():
-        with psycopg.connect(**read_config("POSTGRES")) as conn:
-            with conn.cursor() as cursor:
-                cursor.execute("""
-                    SELECT EXISTS (SELECT 1 FROM bronze_promas."Outstanding"
-                                   WHERE as_of_date = %s)
-                """, (position,))
-                if cursor.fetchone() != (False,):
-                    raise RuntimeError("Tanggal uji sudah terisi. Hentikan tanpa menghapus data.")
+    # Koneksi pemeriksa terpisah dari transaksi COPY. Tabel TEMP tidak terlihat
+    # lintas koneksi, jadi buat tabel unik dan hapus hanya tabel milik tes ini.
+    with psycopg.connect(**read_config("POSTGRES")) as observer:
+        observer.execute(sql.SQL("CREATE TABLE {} (LIKE {} INCLUDING ALL)").format(
+            target, sql.Identifier(SCHEMA, TABLE)))
+        try:
+            observer.execute(sql.SQL(
+                'INSERT INTO {} (as_of_date, "tanggalCair", "idGadai") VALUES (%s, %s, 1)'
+            ).format(target), (previous, previous))
 
-    a, b, c = map(synthetic_row, ids)
-    verify_empty()
-    try:
-        result = copy_batches(names, [[a, b], [c]], position)
-        if not result.passed or (result.source, result.destination, result.batch_count) != (3, 3, 2):
-            raise RuntimeError("Validasi dalam transaksi tidak sesuai")
-    finally:
-        verify_empty()
-    logging.info("PASS - 3 baris terbaca sebelum rollback, tidak ada sisa baris uji")
+            def verify(expected):
+                with observer.cursor() as cursor:
+                    cursor.execute(sql.SQL(
+                        'SELECT as_of_date, "idGadai" FROM {} ORDER BY 1, 2'
+                    ).format(target))
+                    if cursor.fetchall() != [(previous, 1)] + [(position, key) for key in expected]:
+                        raise RuntimeError("Isi tabel uji berbeda dari hasil yang diharapkan")
 
-    logging.info("Uji negatif: batch kedua harus ditolak karena duplikasi")
-    try:
-        result = copy_batches(names, [[a], [b, a, c]], position)
-        if result.passed or not result.duplicate or result.batch_count != 2:
-            raise RuntimeError("Duplikasi antarbatch tidak terdeteksi")
-    finally:
-        verify_empty()
-    logging.info("PASS - duplikasi antarbatch ditolak, tidak ada sisa baris uji")
+            a, b, c = (row(position, key) for key in (1, 2, 3))
+            cases = [
+                ("uji tanpa commit", [[a, b], [c]], True, True),
+                ("duplikat antarbatch", [[a], [b, a, c]], False, False),
+                ("tanggal salah", [[a], [row(previous, 4)]], False, False),
+                ("commit dua batch", [[a, b], [c]], False, True),
+            ]
+            for label, batches, dry_run, passed in cases:
+                logging.info("Skenario: %s", label)
+                result = copy_batches(names, batches, position, dry_run=dry_run, table=table)
+                committed = passed and not dry_run
+                verify([1, 2, 3] if committed else [])
+                expected = "COMMITTED" if committed else "ROLLED BACK"
+                if result.passed != passed or result.transaction != expected:
+                    raise RuntimeError(f"Hasil tidak sesuai untuk {label}")
+                if not passed and not (result.duplicate or result.wrong_dates):
+                    raise RuntimeError("Penyebab kegagalan tidak sesuai")
+                logging.info("PASS | %s | Data tanggal lain tetap utuh", label)
+        finally:
+            observer.execute(sql.SQL("DROP TABLE {}").format(target))
+            logging.info("Tabel uji terpisah sudah dihapus")
 
 
 if __name__ == "__main__":

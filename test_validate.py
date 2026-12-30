@@ -31,6 +31,7 @@ class ValidationTests(unittest.TestCase):
     def test_count_before_rollback(self):
         def check_query(query, params):
             self.conn.rollback.assert_not_called()
+            query = query.as_string()
             self.assertIn("COUNT(*)", query)
             self.assertIn("WHERE as_of_date = %s", query)
             self.assertEqual(params, (self.position,))

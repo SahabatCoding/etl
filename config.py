@@ -61,3 +61,11 @@ def read_batch_config():
         return int(value)
 
     return positive_int("BATCH_SIZE"), positive_int("MYSQL_READ_TIMEOUT")
+
+
+def read_dry_run():
+    load_environment()
+    value = os.getenv("DRY_RUN", "true")
+    if value not in ("true", "false"):
+        raise ConfigError("DRY_RUN harus true atau false")
+    return value == "true"

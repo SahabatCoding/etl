@@ -3,6 +3,8 @@ import logging
 from dataclasses import dataclass
 from datetime import date
 
+from psycopg import sql
+
 
 @dataclass
 class Validation:
@@ -14,6 +16,7 @@ class Validation:
     duplicate: bool | None = None
     complete: bool = False
     error: str = ""
+    transaction: str = "PENDING"
 
     def read_batch(self, rows, date_index):
         self.batch_count += 1
@@ -22,14 +25,12 @@ class Validation:
         if self.wrong_dates:
             self.error = "Tanggal posisi tidak sesuai"
 
-    def finish(self, cursor):
+    def finish(self, cursor, target):
         # UNIQUE dari Tahap 4 sudah menolak duplikat di dalam dan antarbatch.
         self.complete = True
         self.duplicate = False
-        cursor.execute("""
-            SELECT COUNT(*) FROM bronze_promas."Outstanding"
-            WHERE as_of_date = %s
-        """, (self.position,))
+        query = sql.SQL("SELECT COUNT(*) FROM {} WHERE as_of_date = %s").format(target)
+        cursor.execute(query, (self.position,))
         row = cursor.fetchone()
         if not row or type(row[0]) is not int or row[0] < 0:
             self.error = "Hasil COUNT PostgreSQL tidak valid"
