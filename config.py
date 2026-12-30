@@ -1,0 +1,40 @@
+"""Konfigurasi koneksi khusus tes Tahap 1."""
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+
+class ConfigError(ValueError):
+    """Hanya memuat nama variabel, tanpa nilai kredensial."""
+
+
+def read_config(prefix):
+    load_dotenv(Path(__file__).with_name(".env"), interpolate=False, encoding="utf-8-sig")
+
+    def required(field):
+        key = f"{prefix}_{field}"
+        value = os.getenv(key)
+        if not value or not value.strip():
+            raise ConfigError(f"{key} belum diisi")
+        return value
+
+    port = required("PORT")
+    if not (port.isascii() and port.isdigit() and len(port) <= 5 and 1 <= int(port) <= 65535):
+        raise ConfigError(f"{prefix}_PORT harus berupa angka 1-65535")
+
+    database = required("DATABASE")
+    if prefix == "POSTGRES":
+        if database != "datamart_dev" or required("SCHEMA") != "bronze_promas":
+            raise ConfigError("Periksa POSTGRES_DATABASE dan POSTGRES_SCHEMA di .env.example")
+
+    return {
+        "host": required("HOST"),
+        "port": int(port),
+        "dbname" if prefix == "POSTGRES" else "database": database,
+        "user": required("USER"),
+        "password": os.getenv("POSTGRES_PASSWORD", "") if prefix == "POSTGRES" else required("PASSWORD"),
+        "connect_timeout": 10,
+        "autocommit": True,
+    }
+
