@@ -1,27 +1,23 @@
-# V1 Tahap 9 — Pengujian menyeluruh ETL Outstanding dari MySQL ke PostgreSQL
+# V2 Tahap 1 — Parent table dan partisi harian Outstanding di PostgreSQL
 
-Uji alur V1 dari pemeriksaan tanggal hingga penyimpanan di `datamart_dev`, tabel `bronze_promas."Outstanding"`. Gunakan mekanisme transaksi dari #8. Lanjutkan ke langkah berikutnya hanya setelah langkah sebelumnya lulus.
+Migrasikan tabel V1 dari #9 ke partisi harian berdasarkan `as_of_date` di database `datamart_dev`. Pengguna tetap mengakses data melalui `bronze_promas."Outstanding"`.
 
-## Urutan pengujian
+## Pekerjaan
 
-- [ ] **9.1** Jalankan seluruh unit test dengan `.\.venv\Scripts\python.exe -m unittest`.
-- [ ] **9.2** Jalankan `.\.venv\Scripts\python.exe integration_copy.py` dengan data sintetis di tabel terpisah. Verifikasi commit, rollback, dan data tanggal lain melalui koneksi kedua.
-- [ ] **9.3** Pilih tanggal posisi yang berstatus READY. Siapkan pembatas jumlah hasil khusus pengujian dan tarik maksimal 1.000 baris dari MySQL produksi dengan `DRY_RUN=true`.
-- [ ] **9.4** Uji satu batch penuh 50.000 baris dengan `DRY_RUN=true`. Ukuran batch mengatur jumlah baris sekali baca. Gunakan pembatas hasil untuk menghentikan uji setelah satu batch.
-- [ ] **9.5** Lepas pembatas hasil. Tarik seluruh data tanggal yang sama dengan `DRY_RUN=true`. Verifikasi dari koneksi kedua bahwa setiap dry run tidak meninggalkan baris baru.
-- [ ] **9.6** Setelah uji penuh lulus, jalankan ulang tanpa pembatas dengan `DRY_RUN=false`. Commit satu kali setelah validasi PASSED. Verifikasi jumlah baris tersimpan melalui koneksi kedua.
-- [ ] **9.7** Jalankan ulang untuk tanggal yang sudah tersimpan. Pastikan status SKIP muncul sebelum query MySQL dijalankan dan jumlah baris tetap sama.
+- [ ] Sesuaikan `create_table.py` agar dapat membuat dan memvalidasi tabel induk dengan `PARTITION BY RANGE (as_of_date)`. Pertahankan 79 kolom sesuai mapping V1 dan UNIQUE gabungan `as_of_date` serta `idGadai`.
+- [ ] Buat `partition.py` untuk membuat partisi `Outstanding_YYYYMMDD` secara otomatis. Batas awal termasuk tanggal posisi dan batas akhir tidak termasuk hari berikutnya. Periksa induk dan batas jika partisi sudah ada.
+- [ ] Buat `migrate_v1.py`. Periksa struktur, tanggal yang tersedia, jumlah baris per tanggal, hak akses, dependensi, dan konflik nama. Jangan menimpa tabel atau backup yang sudah ada.
+- [ ] Cegah penulisan ke tabel V1 selama migrasi. Buat tabel induk baru dengan nama sementara dan satu partisi untuk setiap tanggal historis. Salin seluruh data V1.
+- [ ] Bandingkan jumlah baris per tanggal dan isi seluruh kolom antara tabel lama dan baru. Jika sesuai, ganti nama tabel lama menjadi `Outstanding_v1_backup` dan tabel induk baru menjadi `Outstanding`. Pastikan hak akses dan dependensi tetap berfungsi.
+- [ ] Jalankan migrasi dan pertukaran nama dalam satu transaksi. Jika ada kegagalan, lakukan rollback agar tabel V1 tetap dapat digunakan.
 
-## Kriteria keberhasilan
+## Pengujian dan kriteria selesai
 
-- [ ] Setiap penarikan menjalankan SELECT utama satu kali dan mentransfer 79 kolom sesuai mapping. Proses seluruh batch, termasuk batch terakhir yang lebih kecil.
-- [ ] Jumlah baris sumber yang dibaca sama dengan jumlah tujuan untuk tanggal tersebut dan lebih dari nol. Tidak ada tanggal salah atau duplikasi kombinasi `as_of_date` dan `idGadai`.
-- [ ] Bedakan hasil validasi dari status transaksi. Jika hasil commit UNKNOWN, hentikan proses dan periksa data tujuan sebelum mencoba lagi.
-- [ ] Catat hasil tiap langkah di `test_report.md`, termasuk tanggal posisi, mode, jumlah batch dan baris, waktu tunggu query, durasi per batch dan total, baris per detik, penggunaan RAM Python, serta status transaksi.
-- [ ] Lengkapi `README.md` dengan panduan instalasi, konfigurasi, cara menjalankan ETL, serta arti status dan mode transaksi.
+- [ ] Tambahkan `test_partition.py` dan `integration_partition.py`. Uji dahulu dengan data sintetis di tabel terpisah, termasuk pergantian bulan dan tahun, kegagalan migrasi, serta eksekusi ulang.
+- [ ] Pastikan kontrak yang sama diterima pada tanggal berbeda dan ditolak jika berulang pada tanggal yang sama.
+- [ ] Setelah migrasi, verifikasi seluruh data melalui tabel induk, penempatan baris di partisi yang benar, dan ketersediaan backup V1. Eksekusi ulang tidak menggandakan data atau partisi.
+- [ ] Jalankan `.\.venv\Scripts\python.exe -m unittest` dan `.\.venv\Scripts\python.exe integration_partition.py`. Catat hasil pengujian dan langkah migrasi.
 
-## Catatan operasional
+## Batasan
 
-Jadwalkan pengujian produksi saat aktivitas rendah. Dry run tetap menjalankan query dan COPY. Pembatasan hasil belum tentu mengurangi beban JOIN dan GROUP BY. Jangan izinkan commit untuk hasil yang dibatasi. Jangan mencatat kredensial atau data pribadi nasabah dalam log dan laporan.
-
-Jika laporan bisnis pembanding tersedia, rekonsiliasi total `saldoPokok`, `saldoBunga`, dan `saldoPokokReal` untuk tanggal yang sama. Catat jika angka tersebut belum dapat diverifikasi.
+Jangan menghapus data V1 atau mengubah query bisnis MySQL. Staging, attach dan replace dari staging, retry, serta resume masuk tahap berikutnya.

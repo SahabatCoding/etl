@@ -38,3 +38,12 @@ Waktu SELECT diukur dari eksekusi hingga metadata hasil diterima. Pembacaan bari
 ## Batas verifikasi
 
 Validasi teknis lulus untuk volume aktual 346.627 baris. Kapasitas satu juta baris dan eksekusi Linux belum diuji. Jumlah sumber dihitung dari satu aliran SELECT per penarikan. Tidak ada laporan bisnis pembanding di proyek sehingga saldoPokok, saldoBunga dan saldoPokokReal belum direkonsiliasi. Mode commit hanya berlaku pada proses uji terkait. Konfigurasi lokal tetap DRY_RUN=true.
+
+## V2 Tahap 1 - Migrasi partisi harian
+
+- PostgreSQL 18.7, database `datamart_dev`, schema `bronze_promas`. Sebelum migrasi, ukuran total tabel V1 sekitar 272 MB. Ada satu tanggal historis, 27 Desember 2026.
+- 86 unit test lulus. Uji integrasi sintetis memakai enam tanggal dengan pergantian bulan, tahun, dan hari kabisat. Duplikasi pada hari yang sama ditolak dan ID yang sama pada tanggal berbeda diterima.
+- Konflik nama backup dan dependensi view menghentikan migrasi uji. Perubahan isi kolom yang disengaja terdeteksi meski jumlah baris tidak berubah. Rollback menjaga tabel sumber dan membersihkan objek uji.
+- Migrasi aktual berhasil dalam satu transaksi. Koneksi terpisah memverifikasi kesamaan 79 kolom induk dengan backup, hak akses, jumlah per tanggal dan lokasi fisik. Seluruh 346.627 baris berada di `Outstanding_20261227` dengan 346.627 kontrak unik. Batas bawah 2026-12-27 termasuk, batas atas 2026-12-28 tidak termasuk.
+- Tabel asli tersedia sebagai `Outstanding_v1_backup`. Eksekusi ulang migrasi tidak menambah baris atau partisi. Tidak ada penarikan MySQL dalam pengujian ini.
+- Kontrol tanggal setelah migrasi menghasilkan SKIP untuk 2026-12-27 dan READY untuk 2026-12-26. READY memeriksa keberadaan data saja. Tanggal 26 belum memiliki partisi.

@@ -20,7 +20,7 @@ class TableTests(unittest.TestCase):
         self.connect = self.enterContext(patch.object(app.psycopg, "connect"))
         self.conn = self.connect.return_value
         self.cursor = self.conn.cursor.return_value.__enter__.return_value
-        self.cursor.fetchone.return_value = (42, "r")
+        self.cursor.fetchone.return_value = (42, "p", "RANGE (as_of_date)")
         self.actual = [(r["column_name"], r["postgres_type"].replace("VARCHAR", "character varying"),
                         r["nullable"]) for r in self.rows]
         self.keys = [(["as_of_date", "idGadai"],)]
@@ -37,12 +37,13 @@ class TableTests(unittest.TestCase):
         return [call.args[0] for call in self.cursor.execute.call_args_list]
 
     def test_create(self):
-        self.cursor.fetchone.side_effect = [None, (42, "r")]
+        self.cursor.fetchone.side_effect = [None, (42, "p", "RANGE (as_of_date)")]
         self.assertEqual(app.main(), 0)
         self.config.assert_called_once_with("POSTGRES")
         self.connect.assert_called_once_with(autocommit=False)
         ddl = self.statements()[1].as_string()
         self.assertIn('CREATE TABLE "bronze_promas"."Outstanding"', ddl)
+        self.assertIn("PARTITION BY RANGE (as_of_date)", ddl)
         self.assertIn('UNIQUE ("as_of_date", "idGadai")', ddl)
         self.assertEqual(ddl.count("NOT NULL"), 3)
         self.conn.commit.assert_called_once()
@@ -63,7 +64,7 @@ class TableTests(unittest.TestCase):
         self.conn.close.assert_called_once()
 
     def test_rollback_after_create(self):
-        self.cursor.fetchone.side_effect = [None, (42, "r")]
+        self.cursor.fetchone.side_effect = [None, (42, "p", "RANGE (as_of_date)")]
         self.keys.clear()
         self.failed("UNIQUE")
         self.assertIn("CREATE TABLE", self.statements()[1].as_string())
@@ -80,7 +81,7 @@ class TableTests(unittest.TestCase):
 
     def test_view(self):
         self.cursor.fetchone.return_value = (42, "v")
-        self.failed("bukan tabel biasa")
+        self.failed("bukan induk")
         self.assertEqual(len(self.statements()), 1)
 
     def test_driver_error(self):

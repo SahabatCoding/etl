@@ -1,4 +1,4 @@
-# ETL Outstanding V1
+# ETL Outstanding V2 - Tahap 1
 
 Program Python ini menyalin satu snapshot pinjaman per tanggal dari MySQL ke PostgreSQL `datamart_dev`, tabel `bronze_promas."Outstanding"`. Kunci uniknya adalah pasangan `as_of_date` dan `idGadai`. Gunakan satu proses per tanggal. Pemeriksaan READY tidak mengunci tanggal untuk proses lain.
 
@@ -40,6 +40,32 @@ Pastikan database dan schema sudah tersedia. Jalankan berurutan dan hentikan jik
 ```
 
 Pemeriksaan metadata dan pemetaan membuat file JSON lokal termasuk `metadata/column_mapping.json` untuk 79 kolom. Ulangi setelah struktur atau query berubah. Pembuatan tabel hanya dilakukan jika belum ada. Tabel lama diperiksa tanpa diubah. Jika hasilnya berbeda, periksa perbedaan sebelum lanjut.
+
+## Migrasi dari V1 ke partisi harian
+
+Untuk instalasi baru, `create_table.py` membuat induk kosong. Untuk tabel biasa V1, gunakan prosedur migrasi berikut setelah mapping tersedia. Hentikan penulis ETL lain dan sediakan ruang untuk salinan data, indeks, dan log transaksi. Jalankan sebagai pemilik tabel pada waktu sepi.
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest
+.\.venv\Scripts\python.exe integration_partition.py
+.\.venv\Scripts\python.exe migrate_v1.py
+.\.venv\Scripts\python.exe migrate_v1.py --apply
+.\.venv\Scripts\python.exe create_table.py
+```
+
+Tanpa `--apply`, migrasi hanya memeriksa kesiapan. Jika hak akses khusus, dependensi eksternal, atau konflik nama terdeteksi, hentikan dan tinjau objek terkait. Skrip tidak memindahkan objek khusus secara otomatis. Pengaturan `DRY_RUN` berlaku untuk ETL, bukan perintah migrasi.
+
+Saat diterapkan, migrasi meminta kunci eksklusif tanpa menunggu. Pembacaan dan penulisan lain dapat tertahan selama transaksi. Skrip membuat induk sementara dan satu partisi per tanggal historis, lalu membandingkan jumlah per hari, isi 79 kolom, lokasi fisik baris, dan hak akses. Jika validasi gagal sebelum commit, transaksi dibatalkan. Jika berhasil, tabel asli tetap tersedia sebagai `bronze_promas."Outstanding_v1_backup"`. Backup ini tidak ikut menerima data baru. Menjalankan ulang migrasi pada induk yang sudah ada hanya memeriksa struktur dan partisi berisi data.
+
+## Menyiapkan tanggal baru
+
+Sebelum menjalankan `main.py` untuk tanggal READY, sediakan partisi tanggal tersebut. Contoh untuk 26 Desember 2026.
+
+```powershell
+.\.venv\Scripts\python.exe partition.py 2026-12-26
+```
+
+Gunakan tanggal yang ditampilkan `date_control.py`. Perintah ini membuat partisi kosong jika belum ada atau memeriksa induk dan batas partisi yang sudah ada. Partisi mencakup satu hari hingga sebelum tanggal berikutnya. Pembuatan partisi terpisah dari transaksi COPY. Tanpa partisi yang sesuai, PostgreSQL akan menolak COPY. Staging dan attach otomatis masuk V2 Tahap 2.
 
 ## Pengujian
 

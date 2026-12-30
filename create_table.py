@@ -1,4 +1,4 @@
-"""Tahap 4: buat tabel Outstanding bila belum ada, lalu periksa strukturnya."""
+"""V2: buat atau validasi induk Outstanding tanpa mengubah tabel V1."""
 import json
 import logging
 from contextlib import closing
@@ -49,30 +49,39 @@ def load_columns(path):
     return columns
 
 
-def create_statement(columns):
+def create_statement(columns, table=TABLE, *, partitioned=True):
     definitions = [
         sql.SQL("{} {}{}").format(sql.Identifier(name), sql.SQL(kind),
                                   sql.SQL("" if nullable else " NOT NULL"))
         for name, kind, nullable in columns
     ]
     definitions.append(sql.SQL("UNIQUE ({})").format(sql.SQL(", ").join(map(sql.Identifier, KEY))))
-    return sql.SQL("CREATE TABLE {} ({})").format(
-        sql.Identifier(SCHEMA, TABLE), sql.SQL(", ").join(definitions)
+    statement = sql.SQL("CREATE TABLE {} ({})").format(
+        sql.Identifier(SCHEMA, table), sql.SQL(", ").join(definitions)
     )
+    if partitioned:
+        statement += sql.SQL(" PARTITION BY RANGE (as_of_date)")
+    return statement
 
 
-def relation_oid(cursor):
+def relation(cursor, table=TABLE):
     cursor.execute("""
-        SELECT c.oid, c.relkind
+        SELECT c.oid, c.relkind, pg_get_partkeydef(c.oid)
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = %s AND c.relname = %s
-    """, (SCHEMA, TABLE))
-    row = cursor.fetchone()
+    """, (SCHEMA, table))
+    return cursor.fetchone()
+
+
+def parent_oid(cursor, table=TABLE):
+    row = relation(cursor, table)
     if row is None:
         return None
-    if row[1] != "r":
-        raise ValidationError("Outstanding sudah ada tetapi bukan tabel biasa")
+    if row[1] == "r":
+        raise ValidationError(f"{table} masih tabel biasa. Gunakan migrate_v1.py.")
+    if row[1:] != ("p", "RANGE (as_of_date)"):
+        raise ValidationError(f"{table} bukan induk RANGE (as_of_date)")
     return row[0]
 
 
@@ -113,11 +122,11 @@ def ensure_table(columns):
     with closing(psycopg.connect(**options)) as connection:
         try:
             with connection.cursor() as cursor:
-                oid = relation_oid(cursor)
+                oid = parent_oid(cursor)
                 created = oid is None
                 if created:
                     cursor.execute(create_statement(columns))
-                    oid = relation_oid(cursor)
+                    oid = parent_oid(cursor)
                     if oid is None:
                         raise ValidationError("Tabel baru tidak ditemukan di katalog PostgreSQL")
                 validate_table(cursor, oid, columns)
