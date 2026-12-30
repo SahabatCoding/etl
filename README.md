@@ -1,4 +1,4 @@
-# ETL Outstanding V2 - Tahap 3A
+# ETL Outstanding V2 - Tahap 4B.1
 
 Program Python ini menyalin satu snapshot pinjaman per tanggal dari MySQL ke PostgreSQL `datamart_dev`, tabel `bronze_promas."Outstanding"`. Kunci uniknya adalah pasangan `as_of_date` dan `idGadai`. Program mengunci pasangan tabel dan tanggal selama transaksi. Proses kedua untuk tanggal yang sama berhenti sebelum membuka MySQL. Pemeriksaan mandiri date_control.py melepas kunci saat selesai.
 
@@ -160,3 +160,103 @@ ORDER BY start_time DESC;
 ~~~
 
 Jika monitoring gagal, program memberi peringatan dan ETL tetap berjalan. Periksa log bila riwayat berhenti pada RUNNING. Status UNKNOWN memerlukan pemeriksaan data tujuan dan checkpoint sebelum menjalankan ulang.
+
+## V2 Tahap 4B.1 - Tutorial Windows Task Scheduler
+
+### 1. Periksa konfigurasi
+
+Buka PowerShell di folder proyek, misalnya E:\ETL. Ikuti bagian Instalasi terlebih dahulu. Pastikan file .env, Python di .venv, mapping dan tabel induk sudah tersedia. Pertahankan pengaturan lokal berikut di .env.
+
+~~~ini
+APP_ENV=development
+TIMEZONE=Asia/Jakarta
+DRY_RUN=true
+REPLACE_PARTITION=false
+~~~
+
+File run_etl.bat memanggil scheduled_etl.py dari .venv. Peluncur ini menjalankan fungsi main() di main.py. Hanya proses tersebut yang memakai APP_ENV=production untuk menghitung kemarin menurut TIMEZONE. Tanggal manual tetap berlaku jika menjalankan main.py langsung dalam mode development. Database tetap mengikuti konfigurasi koneksi. Peluncur selalu mematikan replace dan secara default memaksa dry run, termasuk jika DRY_RUN di .env bernilai false.
+
+### 2. Uji manual
+
+~~~powershell
+Set-Location E:\ETL
+.\run_etl.bat --simulate
+$LASTEXITCODE
+~~~
+
+Simulasi berlangsung sekitar lima detik dan hanya menulis log. Periksa H-1, misalnya pada 30 Desember hasilnya 29 Desember. Saat MySQL sepi, jalankan uji nyata berikut.
+
+~~~powershell
+.\run_etl.bat
+$LASTEXITCODE
+~~~
+
+**Dry run tetap menjalankan query penuh di MySQL produksi jika tanggal perlu ditarik.** PostgreSQL membatalkan perubahan data di akhir uji. Riwayat monitoring tetap tersimpan. Jangan menjalankan uji manual berbarengan dengan tugas terjadwal.
+
+### 3. Buat atau periksa jadwal
+
+Tekan Win + R, ketik taskschd.msc, tekan Enter dan buka Task Scheduler Library. Cari **ETL Outstanding H-1**. Jika sudah ada, klik dua kali untuk memeriksa pengaturan. Jangan membuat jadwal kedua.
+
+Jika belum ada, gunakan PowerShell dari folder proyek. Perintah pertama membuat tugas simulasi sementara, menguji pemicu dan eksekusi bersamaan, lalu menghapus tugas simulasi. Perintah kedua mendaftarkan jadwal harian dalam keadaan nonaktif. Perintah terakhir mengaktifkannya setelah uji berhasil.
+
+~~~powershell
+.\schedule_windows.ps1 -Test
+.\schedule_windows.ps1 -At '01:00'
+Enable-ScheduledTask -TaskName 'ETL Outstanding H-1'
+~~~
+
+Untuk membuatnya lewat menu **Create Task** atau memeriksa hasil skrip, gunakan pengaturan berikut.
+
+| Tab | Pengaturan |
+|---|---|
+| General | Nama ETL Outstanding H-1. Gunakan akun Windows yang bisa membaca proyek dan menulis log. Pilih Run only when user is logged on. Tidak perlu hak administrator. |
+| Triggers | New → On a schedule → Daily → setiap 1 hari pukul 01.00 waktu Windows. Pastikan zona waktu Windows sesuai WIB. |
+| Actions | Start a program. Program/script diisi C:\Windows\System32\cmd.exe. Gunakan argumen di bawah dan isi Start in dengan E:\ETL tanpa tanda kutip. Sesuaikan jika lokasi proyek berbeda. |
+| Conditions | Pastikan komputer menyala, terhubung ke jaringan dan tersambung ke listrik sesuai kondisi daya tugas. |
+| Settings | Pilih Do not start a new instance. Biarkan penjadwalan ulang otomatis saat gagal nonaktif karena ETL sudah menangani retry. |
+
+Argumen untuk **Add arguments** dalam mode uji nyata adalah
+
+~~~text
+/d /s /c ""E:\ETL\run_etl.bat""
+~~~
+
+Akun harus tetap login. Layar boleh terkunci. Jika komputer mati, tidur atau pengguna logout, jadwal bisa terlewat. Periksa Next Run Time sesudah mengaktifkan tugas. H-1 dihitung saat proses dijalankan, sehingga eksekusi berikutnya tidak otomatis mengisi tanggal yang terlewat.
+
+### 4. Baca hasil
+
+Klik Refresh di Task Scheduler. Last Run Result 0x0 bisa berarti uji berhasil, data tersimpan atau SKIP. Periksa mode dan status di log. Nama file menggunakan tanggal mulai menurut Windows. Eksekusi pada hari yang sama menambahkan baris. Log etl_YYYYMMDD.log yang tanggalnya lebih dari 30 hari dibersihkan saat peluncur berjalan.
+
+~~~powershell
+Get-ScheduledTaskInfo -TaskName 'ETL Outstanding H-1'
+Get-Content ".\logs\etl_$(Get-Date -Format yyyyMMdd).log" -Tail 25
+~~~
+
+Di PostgreSQL, periksa eksekusi terakhir.
+
+~~~sql
+SELECT id, as_of_date, dry_run, status, total_batch, total_rows, retry_count, start_time, end_time
+FROM bronze_promas.etl_monitoring
+WHERE job_name = 'Outstanding'
+ORDER BY id DESC LIMIT 5;
+~~~
+
+Hasil dry run yang lulus menunjukkan SUCCESS dengan dry_run=true dan UJI PASSED serta ROLLED BACK di log. SKIP berarti data sudah tersedia. Simulasi tidak membuat baris monitoring.
+
+### 5. Ubah jadwal, tangani kendala atau hentikan tugas
+
+- Klik kanan tugas → Properties → Triggers → Edit untuk mengganti jam. Disable menghentikan pemicu berikutnya. Enable mengaktifkan kembali.
+- End menghentikan proses aktif secara paksa. Sebisa mungkin tunggu selesai. Jika terpaksa dihentikan, periksa log, sesi yang masih aktif, data tujuan dan checkpoint sebelum mencoba lagi. Monitoring dapat tertinggal di RUNNING.
+- Jika log tidak muncul, periksa jalur Actions, akses folder, .venv dan akun login. Jika tugas tidak mulai, periksa juga daya, zona waktu, Next Run Time dan tab History.
+- Kode 1 berarti gagal. Periksa pesan terakhir. Kode 2 dapat berarti argumen salah atau UNKNOWN. Untuk UNKNOWN, periksa tujuan dan checkpoint sebelum mengulang. Kode 130 menandakan interupsi.
+- Jika monitoring gagal, gunakan log untuk memastikan hasil. Jangan mengulang commit hanya karena catatan monitoring tidak tersedia.
+
+### 6. Beralih ke penyimpanan permanen
+
+Setelah pengujian berhasil dan tujuan sudah dipastikan benar, nonaktifkan tugas, tunggu proses selesai, lalu buka Properties → Actions → Edit. Ubah **Add arguments** menjadi
+
+~~~text
+/d /s /c ""E:\ETL\run_etl.bat" --commit"
+~~~
+
+Simpan dan aktifkan lagi. Opsi --commit menyimpan hasil penuh meskipun .env masih berisi DRY_RUN=true. Periksa SUCCESS, dry_run=false dan jumlah data setelah eksekusi. Untuk kembali ke uji, nonaktifkan tugas, hapus --commit sesuai contoh awal, lalu aktifkan kembali.
