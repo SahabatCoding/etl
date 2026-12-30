@@ -1,5 +1,6 @@
 """Unit test COPY tanpa database."""
 import unittest
+from datetime import date
 from unittest.mock import patch
 
 import load
@@ -13,7 +14,9 @@ class LoadTests(unittest.TestCase):
         self.conn = self.connect.return_value
         self.cursor = self.conn.cursor.return_value.__enter__.return_value
         self.stream = self.cursor.copy.return_value.__enter__.return_value
-        self.rows = [(None,) * 79] * 3
+        self.position = date(2026, 12, 27)
+        self.rows = [(None,) * 78 + (self.position,)] * 3
+        self.cursor.fetchone.return_value = (3,)
 
     def check_cleanup(self):
         self.conn.commit.assert_not_called()
@@ -23,8 +26,12 @@ class LoadTests(unittest.TestCase):
 
     def test_copy(self):
         with self.assertLogs(level="INFO") as logs:
-            total = load.copy_batches(mapping.EXPECTED, [self.rows[:2], self.rows[2:]])
-        self.assertEqual(total, 3)
+            report = load.copy_batches(mapping.EXPECTED, [self.rows[:2], self.rows[2:]], self.position)
+        self.assertTrue(report.passed)
+        self.assertEqual(report.source, 3)
+        self.assertEqual(report.batch_count, 2)
+        self.cursor.execute.assert_called_once()
+        self.assertEqual(self.cursor.execute.call_args.args[1], (self.position,))
         self.assertIn("Batch 002 | Baris 1 | Total sementara 3", str(logs.output))
         self.assertIn("ROLLBACK", str(logs.output))
         self.connect.assert_called_once_with(autocommit=False)
@@ -36,18 +43,22 @@ class LoadTests(unittest.TestCase):
         self.check_cleanup()
 
     def test_empty(self):
-        self.assertEqual(load.copy_batches(mapping.EXPECTED, []), 0)
+        self.cursor.fetchone.return_value = (0,)
+        with self.assertLogs(level="ERROR"):
+            report = load.copy_batches(mapping.EXPECTED, [], self.position)
+        self.assertFalse(report.passed)
         self.cursor.copy.assert_not_called()
         self.check_cleanup()
 
     def test_failed_copy(self):
         self.stream.write_row.side_effect = [None, RuntimeError("error")]
-        with self.assertRaises(RuntimeError):
-            load.copy_batches(mapping.EXPECTED, [self.rows])
+        with self.assertLogs(level="ERROR"):
+            report = load.copy_batches(mapping.EXPECTED, [self.rows], self.position)
+        self.assertFalse(report.passed)
         self.check_cleanup()
 
     def test_cancel(self):
         self.stream.write_row.side_effect = KeyboardInterrupt
         with self.assertRaises(KeyboardInterrupt):
-            load.copy_batches(mapping.EXPECTED, [self.rows])
+            load.copy_batches(mapping.EXPECTED, [self.rows], self.position)
         self.check_cleanup()

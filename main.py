@@ -1,4 +1,4 @@
-"""Uji ETL Outstanding Tahap 6. Jalur ini selalu rollback."""
+"""Uji ETL Outstanding Tahap 7. Jalur ini selalu rollback."""
 import logging
 from time import monotonic
 
@@ -26,9 +26,9 @@ def main():
         step = "query MySQL"
         with open_source(check.as_of_date, names, timeout) as cursor:
             step = "pembacaan batch dan COPY"
-            total = copy_batches(names, batches(cursor, size))
-        logging.info("UJI SELESAI | Total %d baris | ROLLBACK, tanpa commit", total)
-        return 0
+            report = copy_batches(names, batches(cursor, size), check.as_of_date)
+        logging.info("UJI SELESAI | ROLLBACK, tanpa commit")
+        return 0 if report.passed else 1
     except (ConfigError, ColumnMismatch) as error:
         logging.error("FAILED | %s", error)
     except KeyboardInterrupt:

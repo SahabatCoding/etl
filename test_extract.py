@@ -9,6 +9,7 @@ import extract
 import main
 import mapping
 from date_control import DateCheck
+from validate import Validation
 
 
 class ExtractTests(unittest.TestCase):
@@ -35,10 +36,12 @@ class ExtractTests(unittest.TestCase):
     def test_one_select_three_batches(self):
         lengths = []
 
-        def consume(names, batches):
+        def consume(names, batches, position):
+            self.assertEqual(position, self.position)
             self.assertEqual(names, mapping.EXPECTED)
             lengths.extend(map(len, batches))
-            return sum(lengths)
+            return Validation(position, batch_count=3, source=sum(lengths),
+                              destination=sum(lengths), duplicate=False, complete=True)
 
         self.copy.side_effect = consume
         self.cursor.fetchmany.side_effect = [[()] * 50000, [()] * 50000, [()], []]
@@ -53,6 +56,11 @@ class ExtractTests(unittest.TestCase):
         self.assertTrue(query.args[0].strip().startswith("SELECT"))
         self.assertIn("CAST(@tanggalNext AS DATE) AS as_of_date", query.args[0])
         self.cursor.fetchmany.assert_called_with(50000)
+        self.connect.return_value.close.assert_called_once()
+
+    def test_validation_failure_stops_main(self):
+        self.copy.return_value = Validation(self.position, error="Sumber kosong")
+        self.assertEqual(main.main(), 1)
         self.connect.return_value.close.assert_called_once()
 
     def test_empty_and_exact_batch(self):

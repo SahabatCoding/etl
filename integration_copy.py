@@ -1,4 +1,4 @@
-"""Uji integrasi manual Tahap 6 di datamart_dev. Tidak membuka MySQL."""
+"""Uji integrasi manual Tahap 7 di datamart_dev. Tidak membuka MySQL."""
 import logging
 from datetime import date
 
@@ -25,27 +25,29 @@ def run():
             with conn.cursor() as cursor:
                 cursor.execute("""
                     SELECT EXISTS (SELECT 1 FROM bronze_promas."Outstanding"
-                                   WHERE as_of_date = %s AND "idGadai" = ANY(%s))
-                """, (position, ids))
+                                   WHERE as_of_date = %s)
+                """, (position,))
                 if cursor.fetchone() != (False,):
-                    raise RuntimeError("Kunci uji sudah terisi. Hentikan tanpa menghapus data.")
+                    raise RuntimeError("Tanggal uji sudah terisi. Hentikan tanpa menghapus data.")
 
     a, b, c = map(synthetic_row, ids)
     verify_empty()
-    total = copy_batches(names, [[a, b], [c]])
-    verify_empty()
-    if total != 3:
-        raise RuntimeError("Jumlah baris uji tidak sesuai")
-    logging.info("PASS - COPY normal, tidak ada sisa baris uji")
     try:
-        copy_batches(names, [[a], [b, a, c]])
-    except psycopg.errors.UniqueViolation:
-        logging.info("Duplikasi batch kedua ditolak sesuai harapan")
-    else:
-        raise RuntimeError("Duplikasi tidak ditolak")
+        result = copy_batches(names, [[a, b], [c]], position)
+        if not result.passed or (result.source, result.destination, result.batch_count) != (3, 3, 2):
+            raise RuntimeError("Validasi dalam transaksi tidak sesuai")
     finally:
         verify_empty()
-    logging.info("PASS - COPY gagal, tidak ada sisa baris uji")
+    logging.info("PASS - 3 baris terbaca sebelum rollback, tidak ada sisa baris uji")
+
+    logging.info("Uji negatif: batch kedua harus ditolak karena duplikasi")
+    try:
+        result = copy_batches(names, [[a], [b, a, c]], position)
+        if result.passed or not result.duplicate or result.batch_count != 2:
+            raise RuntimeError("Duplikasi antarbatch tidak terdeteksi")
+    finally:
+        verify_empty()
+    logging.info("PASS - duplikasi antarbatch ditolak, tidak ada sisa baris uji")
 
 
 if __name__ == "__main__":

@@ -1,26 +1,27 @@
-# V1 Tahap 6 — Penarikan Outstanding per batch dari MySQL dan COPY ke PostgreSQL
+# V1 Tahap 7 — Validasi jumlah baris, duplikasi, dan tanggal posisi Outstanding
 
-Jalankan query utama sekali per tanggal posisi. Baca hasilnya bertahap dan kirim langsung ke `datamart_dev`, tabel `bronze_promas."Outstanding"`. Estimasi volume harian 1 juta baris.
+Lanjutkan proses COPY dari #6. Pastikan jumlah baris yang dibaca dari MySQL sama dengan jumlah baris di PostgreSQL untuk tanggal posisi yang diproses. Pada tahap ini, hasil PASSED maupun FAILED tetap di-rollback.
 
 ## Pekerjaan
 
-- [ ] Tambahkan `BATCH_SIZE=50000` dan `MYSQL_READ_TIMEOUT=3600` (detik) ke `.env` lokal dan `.env.example`. Validasi keduanya sebagai bilangan bulat positif di `config.py`.
-- [ ] Di `main.py`, gunakan hasil pemeriksaan tanggal dari #5. Hanya READY yang boleh membuka koneksi MySQL. Hentikan proses jika SKIP atau FAILED.
-- [ ] Di `sql/outstanding.sql`, ganti tanggal statis dengan parameter. Gunakan tanggal yang sama untuk `@tanggalNext` dan `as_of_date`. Pertahankan logika bisnis dan pastikan pemetaan Tahap 3 tetap berfungsi.
-- [ ] Di `extract.py`, gunakan streaming cursor PyMySQL untuk membaca hasil SELECT per batch tanpa menampung seluruh hasil di RAM. Proses juga batch terakhir yang lebih kecil.
-- [ ] Sebelum COPY, cocokkan jumlah, nama, kapitalisasi, dan urutan 79 kolom hasil SELECT dengan `metadata/column_mapping.json`. Hentikan proses jika berbeda.
-- [ ] Di `load.py`, gunakan COPY melalui psycopg 3 dengan daftar kolom eksplisit. Gunakan satu transaksi PostgreSQL per tanggal dan nonaktifkan autocommit.
-- [ ] Tampilkan tanggal posisi, nomor batch, jumlah baris per batch, total sementara, durasi, dan hasil akhir. Jangan tampilkan data nasabah atau kredensial, termasuk saat terjadi error.
-- [ ] Tutup semua cursor dan koneksi saat proses berhasil, gagal, atau dihentikan.
+- [ ] Buat `validate.py` dan hubungkan dengan `load.py` serta `main.py`.
+- [ ] Hitung jumlah batch dan total baris sumber dari hasil streaming. Jangan jalankan ulang query MySQL.
+- [ ] Saat membaca setiap batch, periksa apakah `as_of_date` setiap baris sesuai dengan tanggal posisi dari #5.
+- [ ] Setelah semua batch selesai, hitung baris di `bronze_promas."Outstanding"` untuk tanggal posisi tersebut. Gunakan koneksi dan transaksi PostgreSQL yang sama dengan COPY, sebelum rollback.
+- [ ] Gunakan aturan UNIQUE gabungan `as_of_date` dan `idGadai` dari #4. Jika COPY menolak duplikat, hentikan proses dan laporkan penyebabnya tanpa menampilkan isi baris.
+- [ ] Tampilkan tanggal posisi, jumlah batch, total sumber, total tujuan, selisih, hasil pemeriksaan duplikasi dan tanggal, serta status akhir. Jika proses berhenti lebih awal, tandai metrik yang belum tersedia. Jangan tampilkan data nasabah atau kredensial.
 
-## Batas Tahap 6
+## Kriteria selesai
 
-Selama pengujian, lakukan **rollback** setelah seluruh batch selesai maupun saat gagal. Jangan commit per batch atau menyimpan data permanen. Validasi jumlah baris dan duplikasi masuk Tahap 7. Commit setelah validasi masuk Tahap 8. Jangan gunakan CSV sementara, staging, retry, atau resume.
+- [ ] PASSED hanya jika sumber tidak kosong, selisih jumlah baris nol, tidak ada duplikasi, dan semua tanggal sesuai.
+- [ ] FAILED jika sumber kosong, jumlah berbeda, ada duplikasi, tanggal tidak sesuai, atau pemeriksaan gagal. Tampilkan alasannya.
+- [ ] Selalu rollback dan tutup koneksi. Pastikan tidak ada data uji yang tersimpan permanen.
 
-## Pengujian dan kriteria selesai
+## Pengujian
 
-- [ ] Buat `test_extract.py` dan `test_load.py`. Jalankan `.\.venv\Scripts\python.exe -m unittest` dari folder proyek. Unit test menggunakan simulasi tanpa koneksi produksi.
-- [ ] Buktikan SKIP dan FAILED tidak menjalankan query MySQL. Untuk READY, SELECT utama hanya dijalankan sekali meskipun ada beberapa batch.
-- [ ] Uji hasil kosong, batch penuh, batch terakhir lebih kecil, dan urutan kolom yang salah. Contoh 100.001 baris menghasilkan batch 50.000, 50.000, dan 1.
-- [ ] Uji COPY dengan data sintetis di PostgreSQL. Pastikan rollback tidak menyisakan baris uji, termasuk saat proses gagal di tengah batch.
-- [ ] Pastikan log membedakan COPY yang selesai lalu di-rollback dari data yang tersimpan permanen.
+- [ ] Tambahkan `test_validate.py` dan perbarui tes terkait. Uji semua kondisi di atas dengan simulasi, termasuk jumlah sumber dan tujuan yang sama-sama nol.
+- [ ] Perbarui `integration_copy.py`. Gunakan data sintetis untuk membuktikan validasi dapat membaca hasil COPY sebelum rollback dan mendeteksi duplikasi antarbatch. Periksa dari koneksi terpisah bahwa tidak ada baris uji tersisa setelah sukses maupun gagal.
+
+Dari folder proyek di Windows, jalankan `.\.venv\Scripts\python.exe -m unittest`, lalu `.\.venv\Scripts\python.exe integration_copy.py`. Pengujian tidak memerlukan MySQL produksi.
+
+Commit permanen masuk Tahap 8. Pemeriksaan nominal saldo dan rumus bisnis di luar cakupan Tahap 7.
