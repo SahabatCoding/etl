@@ -103,3 +103,15 @@ Pengujian 30 Desember 2026 di Windows, zona waktu WIB.
 - Satu transaksi membuat Outstanding (79 kolom), etl_monitoring (12) dan cp_Outstanding (8). Koneksi kedua memeriksa identitas tabel, tipe objek, urutan, nama, tipe dan aturan NULL kolom, default, identity, kunci dan RANGE (as_of_date) pada induk. Ketiganya kosong.
 - Pengulangan --apply membuat nol tabel. Ketiganya tetap valid dan kosong. Pemeriksaan katalog akhir menemukan hanya tiga tabel tersebut dalam schema tujuan.
 - Tugas Windows H-1 tetap Ready tanpa --commit. Unit test memastikan peluncur tetap memakai development walau DB_ENV awal production. File .env tidak diubah. Tidak ada koneksi MySQL, penarikan data atau pembuatan partisi harian.
+
+## V2 Tahap 5C - Dry run PostgreSQL produksi
+
+Tanggal posisi 2026-12-26. Beban awal MySQL teramati 4 thread aktif dan sekitar 32 query/detik selama sampel 10 detik. Sebelum uji penuh teramati 4–5 thread dan sekitar 69 query/detik. Jadwal Windows tetap development.
+
+| Uji | Baris sumber/tujuan | Batch | Durasi detik | Baris/detik | RAM puncak MiB |
+|---|---:|---:|---:|---:|---:|
+| 5C.1 | 1.000 | 1 | 4,767 | 209,8 | 63,3 |
+| 5C.2 | 50.000 | 1 | 154,091 | 324,5 | 242,2 |
+| 5C.3 | 346.627 | 7 | 796,449 | 435,2 | 424,7 |
+
+Semua uji mencatat selisih nol, tanpa duplikasi atau tanggal salah, attach terverifikasi dalam transaksi dan rollback berhasil. Koneksi kedua memastikan jumlah baris tetap nol, partisi dan staging uji tidak tersisa serta checkpoint tidak berubah. Monitoring mencatat SUCCESS, dry_run=true dan nol retry untuk ketiga uji. Commit permanen 5C.4 menunggu instruksi pengguna.

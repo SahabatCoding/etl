@@ -313,3 +313,30 @@ $env:DB_ENV = 'development'
 ~~~
 
 Tutup sesi uji setelah selesai. Penarikan data ke produksi masuk Tahap 5C. Peluncur Windows tetap menggunakan database development.
+
+## V2 Tahap 5C - Membaca hasil dry run produksi
+
+Pengujian manual menggunakan DB_ENV=production, APP_ENV=development, AS_OF_DATE=2026-12-26, DRY_RUN=true dan REPLACE_PARTITION=false. Gunakan sesi PowerShell terpisah untuk memilih produksi. Tutup sesi setelah pengujian. Jadwal Windows tetap memakai development.
+
+Pastikan MySQL sedang sepi dan tabel tanggal uji belum berisi data. Jalankan pemeriksaan struktur terlebih dahulu dengan prepare_tables.py. Pengujian berikut menjalankan query MySQL produksi, termasuk saat memakai --limit.
+
+~~~powershell
+$env:DB_ENV = 'production'
+$env:APP_ENV = 'development'
+$env:AS_OF_DATE = '2026-12-26'
+$env:DRY_RUN = 'true'
+$env:REPLACE_PARTITION = 'false'
+.\.venv\Scripts\python.exe prepare_tables.py
+.\.venv\Scripts\python.exe main.py --limit 1000
+~~~
+
+Setelah log menunjukkan UJI PASSED dan ROLLED BACK, periksa data dari koneksi PostgreSQL lain. Lanjutkan satu per satu dengan --limit 50000, lalu tanpa --limit. Jika SKIP, hentikan pengujian dan periksa tanggal tujuan. Status SUCCESS pada monitoring dengan dry_run=true menunjukkan uji berhasil setelah rollback.
+
+~~~sql
+SELECT id, as_of_date, dry_run, status, total_rows, total_batch, retry_count
+FROM bronze_promas.etl_monitoring
+WHERE as_of_date = DATE '2026-12-26'
+ORDER BY id DESC;
+~~~
+
+Bandingkan jumlah baris tujuan, partisi dan checkpoint sebelum dan sesudah uji. Penyimpanan permanen memerlukan instruksi pengguna terpisah.
