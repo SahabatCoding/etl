@@ -1,26 +1,27 @@
-# V1 Tahap 2 — Membaca struktur dan tipe data MySQL serta PostgreSQL
+# V1 Tahap 3 — Review query dan pemetaan tipe data MySQL ke PostgreSQL
 
-Siapkan informasi struktur tabel (metadata) untuk pemetaan tipe data di Tahap 3. Gunakan kembali konfigurasi koneksi dari #1.
+Gunakan metadata dari #2 untuk menentukan tipe PostgreSQL setiap kolom hasil query Outstanding. Hasilnya akan dipakai saat membuat tabel pada Tahap 4 dan menjalankan COPY pada Tahap 6.
 
 ## Pekerjaan
 
-- [ ] Buat `inspect_schema.py` menggunakan `config.py`.
-- [ ] Di MySQL produksi, periksa semua tabel dan kolom yang dirujuk query outstanding, termasuk JOIN dan subquery. Laporkan jika ada yang hilang atau tidak bisa diakses.
-- [ ] Di PostgreSQL, pastikan database `datamart_dev` dan schema `bronze_promas` tersedia. Periksa tabel `"Outstanding"` dengan kapitalisasi yang sama. Jika belum ada, catat statusnya dan lanjutkan. Tabel baru dibuat pada Tahap 4.
-- [ ] Untuk setiap tabel yang tersedia, catat nama dan urutan kolom, tipe data, panjang, presisi, skala, apakah boleh NULL, nilai default, primary key dan indeks beserta urutan kolomnya.
-- [ ] Simpan hasil di `metadata/mysql_schema.json` dan `metadata/postgres_schema.json`. Tambahkan `metadata/` ke `.gitignore`.
+- [ ] Simpan query MySQL asli di `sql/outstanding.sql`. Pertahankan logika bisnis, nama, kapitalisasi, dan urutan kolom asli.
+- [ ] Tambahkan `idGadai` dari `trans_payctrl` dan `as_of_date` bertipe `DATE` sesuai tanggal posisi query.
+- [ ] Buat `mapping.py` untuk membaca query dan `metadata/mysql_schema.json`. Bedakan kolom langsung, kolom dengan alias, dan hasil perhitungan seperti `IF`, `SUM`, `ROUND`, `DATEDIFF`, serta `REPLACE`.
+- [ ] Tinjau penggunaan `NUMERIC` untuk nominal uang dari `DOUBLE`. Catat alasan pemilihan presisi dan jumlah angka desimal agar tidak terjadi pembulatan tanpa sengaja.
+- [ ] Simpan urutan, nama hasil SELECT, sumber atau ekspresi, tipe MySQL, tipe PostgreSQL, dan apakah nilai boleh NULL di `metadata/column_mapping.json`. Perhatikan kolom dari LEFT JOIN.
+- [ ] Buat `test_mapping.py` untuk menguji hasil pemetaan dan kondisi gagal.
 
 ## Batasan
 
-Hanya baca metadata. Jangan jalankan query outstanding utama, baca data nasabah, ubah struktur database, atau lakukan pemetaan tipe data. Jangan tulis kredensial ke log atau JSON.
+Gunakan file lokal. Jangan menjalankan query transaksi, mengoptimasi query, membuat tabel, atau melakukan COPY. Hasil metadata tetap diabaikan Git.
 
 ## Cara uji di Windows
 
-Dari folder proyek, jalankan `.\.venv\Scripts\python.exe inspect_schema.py` dengan konfigurasi Tahap 1.
+Dari folder proyek, jalankan `.\.venv\Scripts\python.exe mapping.py`, lalu `.\.venv\Scripts\python.exe -m unittest test_mapping`.
 
 ## Kriteria selesai
 
-- [ ] Semua tabel dan kolom sumber yang dibutuhkan terverifikasi. Jika ada yang gagal diperiksa, tampilkan nama objek dan penyebabnya tanpa menandai proses berhasil.
-- [ ] Schema tujuan terverifikasi dan status tabel `"Outstanding"` tercatat. Jika tabel sudah ada, strukturnya ikut tersimpan.
-- [ ] Kedua file JSON bisa dibaca, berisi metadata sesuai hasil pemeriksaan, dan diabaikan Git.
-- [ ] Semua koneksi ditutup saat proses berhasil maupun gagal.
+- [ ] Setiap kolom hasil SELECT memiliki tepat satu pemetaan. Nama, kapitalisasi, dan urutannya sesuai query.
+- [ ] `idGadai` dan `as_of_date` masing-masing muncul sekali. Semua tipe tujuan valid untuk PostgreSQL.
+- [ ] Jika ada kolom hilang, nama duplikat, tipe belum diketahui, atau urutan berbeda, proses gagal dengan pesan yang menjelaskan masalahnya.
+- [ ] File JSON dapat dibaca kembali dan seluruh pengujian lulus.
