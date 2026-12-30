@@ -68,3 +68,9 @@ Validasi teknis lulus untuk volume aktual 346.627 baris. Kapasitas satu juta bar
 
 - Uji integrasi sintetis integration_checkpoint.py lulus untuk resume, restart dan perubahan isi sumber dengan jumlah serta ID sama.
 - Resume memverifikasi prefix dari SELECT yang sama. Snapshot konsisten MySQL harus diverifikasi pengelola sebelum SOURCE_SNAPSHOT_VERIFIED diaktifkan. MySQL produksi belum diuji.
+
+## V2 Tahap 4A - Monitoring
+
+- 108 unit test lulus, termasuk penanganan kegagalan monitoring tanpa mencatat pesan sensitif.
+- integration_monitoring.py lulus menggunakan tabel sintetis PostgreSQL terpisah. Koneksi pemeriksa melihat progres dan riwayat setelah rollback transaksi lain.
+- MySQL produksi tidak diakses dalam pengujian ini.

@@ -14,6 +14,7 @@ from retry import Retryable, run_with_retry, transient_reason
 
 class RetryTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("monitoring.Monitor"))
         self.enterContext(patch.dict(os.environ, clear=True, BATCH_SIZE="50000",
                                      MYSQL_READ_TIMEOUT="3600"))
         self.enterContext(patch("config.load_environment"))

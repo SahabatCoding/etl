@@ -14,6 +14,7 @@ from validate import Validation
 
 class ExtractTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch("monitoring.Monitor"))
         self.position = date(2026, 12, 27)
         self.lock = self.enterContext(patch("main.locked_date"))
         self.check = self.lock.return_value.__enter__

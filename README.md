@@ -137,3 +137,26 @@ Penarikan dengan commit menyimpan staging dan checkpoint dalam satu transaksi pe
 Secara default resume dinonaktifkan. Untuk mengizinkan resume, set `SOURCE_SNAPSHOT_VERIFIED=true` hanya setelah memastikan seluruh tabel sumber mendukung pembacaan snapshot konsisten dalam satu SELECT MySQL. Verifikasi ini memerlukan pemeriksaan engine dan perilaku sumber oleh pengelola database.
 
 Saat resume, program membaca ulang SELECT terurut berdasarkan `idGadai`, menghitung SHA-256 atas prefix yang sudah tersimpan dan mencocokkannya dengan checkpoint serta isi staging. Sisa hasil dibaca dari SELECT yang sama. Ini tetap membaca prefix dari MySQL dan menghemat penulisan ulang ke PostgreSQL. Jika bukti tidak cocok atau snapshot belum terverifikasi, staging lama dibuang dan penarikan dimulai ulang. Status UNKNOWN memerlukan pemeriksaan manual sebelum menjalankan ulang.
+
+## V2 Tahap 4A - Monitoring ETL
+
+Setiap eksekusi membuat riwayat di `bronze_promas.etl_monitoring` melalui koneksi terpisah. Retry memakai ID yang sama. Progres menunjukkan baris dan batch pada percobaan aktif. Saat resume, progres checkpoint dimuat kembali. Mode `dry_run` mencatat hasil pengujian dan tetap membatalkan perubahan data ETL.
+
+Gunakan query berikut dari PostgreSQL untuk melihat proses berjalan.
+
+~~~sql
+SELECT id, job_name, as_of_date, total_rows, total_batch, retry_count, status
+FROM bronze_promas.etl_monitoring
+WHERE status = 'RUNNING'
+ORDER BY start_time DESC;
+~~~
+
+Untuk melihat riwayat tanggal tertentu, sesuaikan tanggal pada query berikut.
+
+~~~sql
+SELECT * FROM bronze_promas.etl_monitoring
+WHERE as_of_date = DATE '2026-12-29'
+ORDER BY start_time DESC;
+~~~
+
+Jika monitoring gagal, program memberi peringatan dan ETL tetap berjalan. Periksa log bila riwayat berhenti pada RUNNING. Status UNKNOWN memerlukan pemeriksaan data tujuan dan checkpoint sebelum menjalankan ulang.

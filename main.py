@@ -7,6 +7,7 @@ from time import monotonic
 import psutil
 
 import mapping
+import monitoring
 from config import ConfigError, read_batch_config, read_dry_run, read_replace, read_retry_config, read_flag
 from checkpoint import RestartSource, run_batches
 from create_table import ValidationError, load_columns
@@ -88,7 +89,7 @@ def run_once(position, replace, dry_run, limit):
         return check, report
 
 
-def main(limit=None):
+def _execute(limit=None):
     report = None
     start = monotonic()
     step = "pemeriksaan tanggal"
@@ -100,13 +101,22 @@ def main(limit=None):
                 raise ConfigError("--limit hanya untuk DRY_RUN=true dan harus positif")
             logging.info("Batas hasil uji %d", limit)
         position = resolve_date()
+        monitor = monitoring.Monitor(position, dry_run)
+        monitoring.active.set(monitor)
         replace = read_replace()
         retries, delay = read_retry_config()
         step = "penarikan dan pemuatan"
-        check, report = run_with_retry(
-            position, lambda: run_once(position, replace, dry_run, limit), retries, delay
-        )
+        attempt = 0
+        def execute_attempt():
+            nonlocal attempt
+            monitor.update(retries=attempt, rows=0, batches=0)
+            attempt += 1
+            return run_once(position, replace, dry_run, limit)
+
+        check, report = run_with_retry(position, execute_attempt, retries, delay)
         if report is None:
+            if check.status == "SKIP":
+                monitor.outcome = "SKIP"
             return 0 if check.status == "SKIP" else 1
         if not report.passed:
             logging.error("FAILED | Validasi gagal | %s", report.transaction)
@@ -146,6 +156,25 @@ def main(limit=None):
         except psutil.Error:
             logging.warning("Metrik RAM tidak tersedia")
     return 1
+
+
+def main(limit=None):
+    token = monitoring.active.set(None)
+    result = 1
+    try:
+        result = _execute(limit)
+        return result
+    finally:
+        monitor = monitoring.active.get()
+        if monitor:
+            status = ("UNKNOWN" if result == 2 else
+                      getattr(monitor, "outcome", "SUCCESS") if result == 0 else "FAILED")
+            monitor.update(status=status, message={
+                "FAILED": "Proses gagal atau dihentikan. Periksa log aman.",
+                "UNKNOWN": "Periksa data tujuan dan checkpoint sebelum mengulang."
+            }.get(status))
+            monitor.close()
+        monitoring.active.reset(token)
 
 
 if __name__ == "__main__":

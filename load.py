@@ -3,6 +3,7 @@ import logging
 from time import monotonic
 
 import psycopg
+import monitoring
 from psycopg import sql
 
 from create_table import TABLE, ValidationError
@@ -73,6 +74,7 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
                             stream.write_row(row)
                     logging.info("Batch %03d | Baris %d | Total sementara %d | %.2f detik",
                                  report.batch_count, len(rows), report.source, monotonic() - start)
+                    monitoring.progress(report.source, report.batch_count)
                     start = monotonic()
                 else:
                     step = "COUNT PostgreSQL"

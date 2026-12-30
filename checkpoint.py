@@ -7,6 +7,7 @@ from decimal import Decimal
 from uuid import uuid4
 
 import psycopg
+import monitoring
 from psycopg import sql
 
 from create_table import TABLE, ValidationError
@@ -149,6 +150,7 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
             if stage is None:
                 raise ValidationError("Staging tidak tersedia")
         finish_commit(conn)
+        monitoring.progress(total, batch)
         statement = sql.SQL("COPY {} ({}) FROM STDIN").format(
             qualified(stage), sql.SQL(",").join(map(sql.Identifier, names)))
         for group in rows:
@@ -168,6 +170,7 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
                 save_checkpoint(cur, day, base, stage, batch, last, total, digest.hexdigest(),
                                 "prefix-sha256-v1", "RUNNING")
             finish_commit(conn)
+            monitoring.progress(total, batch)
             logging.info("Checkpoint %s | Batch %d | Total %d", day, batch, total)
         with conn.cursor() as cur:
             actual = staging_digest(conn, stage, columns, day)
