@@ -129,3 +129,11 @@ WHERE as_of_date = DATE '2026-12-27';
 | UNKNOWN | Hasil commit belum pasti. Jangan ulang otomatis. Periksa jumlah dan keunikan dari koneksi lain, lalu cocokkan dengan log. |
 
 Kode keluar 0 mencakup SKIP, uji yang lulus dan commit sukses. Kode 1 menandakan gagal, 2 untuk UNKNOWN atau argumen CLI yang ditolak, 130 untuk interupsi sebelum commit. Baca status di log. Validasi teknis belum memverifikasi rumus saldo. Bandingkan nominal dengan laporan bisnis tepercaya untuk tanggal yang sama.
+
+## V2 Tahap 3B - Resume dan checkpoint
+
+Penarikan dengan commit menyimpan staging dan checkpoint dalam satu transaksi per batch. Kunci sesi PostgreSQL menjaga tanggal selama proses aktif. Setelah semua batch valid, attach atau replace dan penghapusan checkpoint dilakukan dalam satu transaksi. Mode `DRY_RUN` tetap memakai alur rollback tanpa checkpoint.
+
+Secara default resume dinonaktifkan. Untuk mengizinkan resume, set `SOURCE_SNAPSHOT_VERIFIED=true` hanya setelah memastikan seluruh tabel sumber mendukung pembacaan snapshot konsisten dalam satu SELECT MySQL. Verifikasi ini memerlukan pemeriksaan engine dan perilaku sumber oleh pengelola database.
+
+Saat resume, program membaca ulang SELECT terurut berdasarkan `idGadai`, menghitung SHA-256 atas prefix yang sudah tersimpan dan mencocokkannya dengan checkpoint serta isi staging. Sisa hasil dibaca dari SELECT yang sama. Ini tetap membaca prefix dari MySQL dan menghemat penulisan ulang ke PostgreSQL. Jika bukti tidak cocok atau snapshot belum terverifikasi, staging lama dibuang dan penarikan dimulai ulang. Status UNKNOWN memerlukan pemeriksaan manual sebelum menjalankan ulang.

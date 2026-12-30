@@ -1,0 +1,84 @@
+"""Uji checkpoint PostgreSQL dengan tabel acak dan data sintetis."""
+from datetime import date
+from uuid import uuid4
+
+import psycopg
+from psycopg import sql
+
+import mapping
+from checkpoint import checkpoint_table, run_batches, RestartSource
+from config import read_config
+from create_table import SCHEMA, create_statement, load_columns
+from date_control import locked_date
+from partition import qualified
+from retry import Retryable
+
+
+def run():
+    columns = load_columns(mapping.OUTPUT)
+    names = [c[0] for c in columns]
+    base = "it_" + uuid4().hex[:12]
+    day = date(2000, 1, 2)
+
+    def row(key, product="TEST"):
+        values = {"as_of_date": day, "tanggalCair": day, "idGadai": key, "produk": product}
+        return tuple(values.get(n) for n in names)
+
+    def interrupted():
+        for i in range(1, 4):
+            if i == 2:
+                with locked_date(day, True, base) as (_, check):
+                    assert check.status == "FAILED", "Kunci harus bertahan setelah commit batch"
+            yield [row(i)]
+        raise TimeoutError()
+
+    def attempt(rows, **options):
+        with locked_date(day, True, base, session=True) as (conn, check):
+            assert check.status in ("READY", "REPLACE")
+            return run_batches(conn, columns, iter(rows), day, base=base,
+                               replace=check.status == "REPLACE", **options)
+
+    with psycopg.connect(**read_config("POSTGRES")) as observer:
+        observer.execute(create_statement(columns, base))
+        try:
+            try:
+                attempt(interrupted(), allow_resume=True)
+            except Retryable:
+                pass
+            else:
+                raise AssertionError("Gangguan harus terjadi")
+            cp = qualified(checkpoint_table(base))
+            saved = observer.execute(sql.SQL("SELECT stage,batch,total FROM {}").format(cp)).fetchone()
+            assert saved[1:] == (3, 3)
+            # Perubahan pada prefix dengan jumlah dan ID tetap harus terdeteksi.
+            changed = [[row(1, "CHANGED")], [row(2)], [row(3)], [row(4)]]
+            try:
+                attempt(changed, allow_resume=True)
+            except RestartSource:
+                pass
+            else:
+                raise AssertionError("Perubahan sumber harus terdeteksi")
+            assert attempt(changed, allow_resume=True, reset=True) == 4
+            assert observer.execute(sql.SQL("SELECT count(*) FROM {}").format(cp)).fetchone() == (0,)
+            try:
+                attempt(interrupted(), allow_resume=True)
+            except Retryable:
+                pass
+            assert attempt([[row(1)], [row(2)], [row(3)], [row(4)]], allow_resume=True) == 4
+            result = observer.execute(sql.SQL('SELECT "idGadai" FROM {} ORDER BY 1')
+                                      .format(qualified(base))).fetchall()
+            assert result == [(1,), (2,), (3,), (4,)]
+            print("PASS checkpoint, perubahan sumber, restart dan resume")
+        finally:
+            objects = observer.execute("""
+                SELECT relname FROM pg_class WHERE relnamespace=%s::regnamespace
+                AND relkind='r' AND (starts_with(relname,%s) OR starts_with(relname,%s))
+            """, (SCHEMA, base + "_", "stg_" + base + "_")).fetchall()
+            observer.execute(sql.SQL("DROP TABLE {} CASCADE").format(qualified(base)))
+            observer.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(qualified(checkpoint_table(base))))
+            for (name,) in objects:
+                observer.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(qualified(name)))
+
+
+if __name__ == "__main__":
+    run()

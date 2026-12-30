@@ -63,3 +63,8 @@ Validasi teknis lulus untuk volume aktual 346.627 baris. Kapasitas satu juta bar
 - integration_staging.py lulus dengan tabel PostgreSQL terpisah. Timeout disimulasikan setelah ID 3 dan 6 ditulis di dua batch. Saat jeda, koneksi sudah tertutup, kunci dapat diambil lagi, partisi lama berisi ID 1 dan 2, dan staging sudah bersih.
 - Percobaan kedua menulis ID 3, 6 dan 7 dari awal. Koneksi pemeriksa menemukan satu partisi aktif tanpa duplikasi dan satu backup berisi ID 1 dan 2. Simulasi deadlock berulang setelah DETACH mempertahankan partisi lama saat batas retry tercapai.
 - Dry run tidak menyimpan perubahan. Jeda dan gangguan disimulasikan tanpa mengakses MySQL produksi.
+
+## V2 Tahap 3B - Checkpoint
+
+- Uji integrasi sintetis integration_checkpoint.py lulus untuk resume, restart dan perubahan isi sumber dengan jumlah serta ID sama.
+- Resume memverifikasi prefix dari SELECT yang sama. Snapshot konsisten MySQL harus diverifikasi pengelola sebelum SOURCE_SNAPSHOT_VERIFIED diaktifkan. MySQL produksi belum diuji.

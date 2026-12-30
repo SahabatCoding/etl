@@ -14,10 +14,12 @@ class ColumnMismatch(ValueError):
 
 
 @contextmanager
-def open_source(position, names, timeout, *, limit=None):
+def open_source(position, names, timeout, *, limit=None, ordered=False):
     setup, _, query = mapping.SQL.read_text(encoding="utf8").partition(";")
     if setup.strip() != "SET @tanggalNext := ?" or not query.strip():
         raise ValueError("Format SQL Outstanding berubah")
+    if ordered:
+        query = 'SELECT * FROM (' + query.strip().removesuffix(";") + ') AS src ORDER BY src.`idGadai`'
     if limit is not None:
         if type(limit) is not int or limit <= 0:
             raise ValueError("Batas hasil tidak valid")

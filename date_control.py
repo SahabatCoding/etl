@@ -46,7 +46,7 @@ def decide(position, filled, replace):
 
 
 @contextmanager
-def locked_date(position, replace, base=TABLE):
+def locked_date(position, replace, base=TABLE, *, session=False):
     options = read_config("POSTGRES")
     options["autocommit"] = False
     try:
@@ -59,7 +59,9 @@ def locked_date(position, replace, base=TABLE):
     with closing(db) as connection:
         try:
             with connection.cursor() as cursor:
-                cursor.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s), %s)",
+                lock = ("SELECT pg_try_advisory_lock(hashtext(%s), %s)" if session else
+                        "SELECT pg_try_advisory_xact_lock(hashtext(%s), %s)")
+                cursor.execute(lock,
                                (f"{SCHEMA}.{base}", position.toordinal()))
                 if cursor.fetchone() != (True,):
                     check = DateCheck("FAILED", position, "Tanggal sedang diproses")

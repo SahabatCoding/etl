@@ -7,7 +7,8 @@ from time import monotonic
 import psutil
 
 import mapping
-from config import ConfigError, read_batch_config, read_dry_run, read_replace, read_retry_config
+from config import ConfigError, read_batch_config, read_dry_run, read_replace, read_retry_config, read_flag
+from checkpoint import RestartSource, run_batches
 from create_table import ValidationError, load_columns
 from date_control import locked_date, resolve_date
 from extract import ColumnMismatch, batches, open_source
@@ -16,7 +17,7 @@ from retry import Retryable, run_with_retry, transient_reason
 
 
 def run_once(position, replace, dry_run, limit):
-    with locked_date(position, replace) as (connection, check):
+    with locked_date(position, replace, session=not dry_run) as (connection, check):
         logging.info("%s | Tanggal posisi %s | %s", check.status, position, check.reason)
         if check.status not in ("READY", "REPLACE"):
             return check, None
@@ -25,6 +26,43 @@ def run_once(position, replace, dry_run, limit):
         columns = load_columns(mapping.OUTPUT)
         names = [column[0] for column in columns]
         logging.info("Batch %d | Kolom %d", size, len(names))
+        if not dry_run:
+            allow_resume = read_flag("SOURCE_SNAPSHOT_VERIFIED", "false")
+            reset = False
+            while True:
+                failure = None
+                count = None
+                try:
+                    with open_source(position, names, timeout, ordered=True) as cursor:
+                        try:
+                            count = run_batches(connection, columns, batches(cursor, size), position,
+                                                replace=check.status == "REPLACE",
+                                                allow_resume=allow_resume, reset=reset)
+                        except BaseException as error:
+                            failure = error
+                            raise
+                    from validate import Validation
+                    return check, Validation(position, source=count, destination=count,
+                                             duplicate=False, complete=True, transaction="COMMITTED")
+                except Exception as error:
+                    if count is not None:
+                        logging.warning("Commit berhasil, penutupan sumber gagal (%s)", type(error).__name__)
+                        from validate import Validation
+                        return check, Validation(position, source=count, destination=count,
+                                                 duplicate=False, complete=True, transaction="COMMITTED")
+                    if failure is not None and error is not failure:
+                        raise failure from None
+                    if isinstance(error, RestartSource):
+                        if reset:
+                            raise
+                        logging.warning("Checkpoint atau sumber berubah | Mulai ulang %s", position)
+                        reset = True
+                        continue
+                    reason = transient_reason(error)
+                    if reason:
+                        connection.rollback()
+                        raise Retryable(f"{reason}, rollback berhasil") from None
+                    raise
         loading = False
         failure = None
         try:

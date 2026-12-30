@@ -111,16 +111,15 @@ class ExtractTests(unittest.TestCase):
 
     def test_success_after_commit(self):
         os.environ["DRY_RUN"] = "false"
-        self.copy.return_value = Validation(self.position, source=2, destination=2, complete=True,
-                                            duplicate=False, transaction="COMMITTED")
+        self.copy = self.enterContext(patch("main.run_batches", return_value=2))
         with self.assertLogs(level="INFO") as logs:
             self.assertEqual(main.main(), 0)
-        self.assertFalse(self.copy.call_args.kwargs["dry_run"])
+        self.assertFalse(self.copy.call_args.kwargs["allow_resume"])
         self.assertIn("SUCCESS", str(logs.output))
 
     def test_unknown_no_retry(self):
         os.environ["DRY_RUN"] = "false"
-        self.copy.side_effect = main.CommitUnknown()
+        self.copy = self.enterContext(patch("main.run_batches", side_effect=main.CommitUnknown()))
         with self.assertLogs(level="INFO") as logs:
             self.assertEqual(main.main(), 2)
         self.copy.assert_called_once()
@@ -151,7 +150,7 @@ class ExtractTests(unittest.TestCase):
         self.copy.return_value = Validation(self.position, source=1, destination=1, complete=True,
                                             duplicate=False, transaction="ROLLED BACK")
         self.assertEqual(main.main(), 0)
-        self.lock.assert_called_once_with(self.position, True)
+        self.lock.assert_called_once_with(self.position, True, session=False)
         self.assertTrue(self.copy.call_args.kwargs["replace"])
 
     def test_bad_replace_stops_before_mysql(self):
