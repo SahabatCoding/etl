@@ -7,11 +7,11 @@ from pathlib import Path
 import psycopg
 import pymysql
 
-from config import ConfigError, read_config
+from config import ConfigError, read_config, postgres_schema
 
 ROOT = Path(__file__).resolve().parent
 OUTPUT = ROOT / "metadata"
-SCHEMA = "bronze_promas"
+SCHEMA = postgres_schema()
 TARGET = "Outstanding"
 
 

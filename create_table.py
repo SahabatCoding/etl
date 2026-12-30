@@ -8,9 +8,9 @@ import psycopg
 from psycopg import sql
 
 import mapping
-from config import ConfigError, read_config
+from config import ConfigError, read_config, postgres_schema
 
-SCHEMA = "bronze_promas"
+SCHEMA = postgres_schema()
 TABLE = "Outstanding"
 KEY = ("as_of_date", "idGadai")
 REQUIRED = {"tanggalCair": "DATE", "idGadai": "INTEGER", "as_of_date": "DATE"}

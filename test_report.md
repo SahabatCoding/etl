@@ -84,3 +84,14 @@ Pengujian 30 Desember 2026 di Windows, zona waktu WIB.
 - Uji nyata manual melalui run_etl.bat pada jam sepi menggunakan DRY_RUN=true dan REPLACE_PARTITION=false. Posisi 29 Desember 2026. Tujuh batch, 344.802 baris sumber dan tujuan dalam transaksi, selisih nol, tanpa duplikasi atau tanggal salah. Durasi 419,562 detik, kode keluar 0.
 - Koneksi PostgreSQL lain melihat RUNNING pada batch pertama dan SUCCESS dengan dry_run=true, 7 batch serta 0 retry setelah rollback. Jumlah baris tujuan untuk tanggal tersebut tetap nol. Tabel checkpoint tidak ada sebelum maupun sesudah uji. Konfigurasi development tetap sama.
 - Tugas ETL Outstanding H-1 aktif dengan status Ready. Jadwal pertama 31 Desember 2026 pukul 01.00 WIB. Akun harus login dan komputer aktif dengan daya listrik. Eksekusi harian pertama belum diamati. Mode commit tidak dijalankan pada data produksi.
+
+## V2 Tahap 5A - Konfigurasi PostgreSQL
+
+- 115 unit test lulus, termasuk pilihan database dan penolakan konfigurasi tidak lengkap.
+- Pemeriksaan baca saja pada development berhasil. Schema tersedia dengan USAGE dan CREATE.
+
+### Verifikasi koneksi produksi
+
+- Pemeriksaan baca saja berhasil pada host produksi yang berbeda dari development. Nama database dan schema keduanya sama, yaitu `datamart_dev` dan `bronze_promas`. Akun yang dipakai berbeda.
+- Schema produksi memberikan USAGE dan CREATE. Tabel Outstanding, monitoring dan checkpoint belum terdeteksi.
+- Tidak ada tabel atau data yang diubah.

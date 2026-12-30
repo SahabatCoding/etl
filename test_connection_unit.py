@@ -17,7 +17,8 @@ class ConnectionTests(unittest.TestCase):
                 f"{prefix}_PORT": "3306" if prefix == "MYSQL" else "5432",
                 f"{prefix}_DATABASE": "source" if prefix == "MYSQL" else "datamart_dev",
             })
-        self.enterContext(patch.dict(os.environ, values))
+        # Pisahkan konfigurasi lama yang diuji dari profil DEV/PROD lokal.
+        self.enterContext(patch.dict(os.environ, values, clear=True))
         self.enterContext(patch("config.load_dotenv"))
         self.mysql = self.enterContext(patch.object(app.pymysql, "connect"))
         self.pg = self.enterContext(patch.object(app.psycopg, "connect"))
@@ -67,7 +68,7 @@ class ConnectionTests(unittest.TestCase):
     def test_empty_postgres_password(self):
         os.environ["POSTGRES_PASSWORD"] = ""
         self.run_check(0)
-        self.assertEqual(self.pg.call_args.kwargs["password"], "")
+        self.assertTrue(self.pg.call_args.kwargs["password"] == "", "Password harus kosong")
         self.pg.return_value.close.assert_called_once()
 
     def test_empty_mysql_password(self):

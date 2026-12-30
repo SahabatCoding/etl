@@ -28,7 +28,7 @@ def run(args):
     if args not in ([], ["--commit"], ["--simulate"]):
         logging.error("Argumen tidak valid. Gunakan tanpa opsi, --simulate atau --commit.")
         return 2
-    os.environ.update(APP_ENV="production", DRY_RUN="false" if args == ["--commit"] else "true",
+    os.environ.update(DB_ENV="development", APP_ENV="production", DRY_RUN="false" if args == ["--commit"] else "true",
                       REPLACE_PARTITION="false")
     if args == ["--simulate"]:
         from date_control import resolve_date

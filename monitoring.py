@@ -6,7 +6,7 @@ from time import monotonic
 import psycopg
 from psycopg import sql
 
-from config import read_config
+from config import read_config, postgres_schema
 
 active = ContextVar("etl_monitor", default=None)
 
@@ -16,7 +16,7 @@ class Monitor:
         self.db = None
         self.id = None
         self.started = monotonic()
-        self.table = sql.Identifier("bronze_promas", table)
+        self.table = sql.Identifier(postgres_schema(), table)
         try:
             options = read_config("POSTGRES")
             options["autocommit"] = True

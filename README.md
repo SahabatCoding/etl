@@ -260,3 +260,19 @@ Setelah pengujian berhasil dan tujuan sudah dipastikan benar, nonaktifkan tugas,
 ~~~
 
 Simpan dan aktifkan lagi. Opsi --commit menyimpan hasil penuh meskipun .env masih berisi DRY_RUN=true. Periksa SUCCESS, dry_run=false dan jumlah data setelah eksekusi. Untuk kembali ke uji, nonaktifkan tugas, hapus --commit sesuai contoh awal, lalu aktifkan kembali.
+
+## V2 Tahap 5A - Pilihan PostgreSQL
+
+Buka `.env` lokal. Gunakan `DB_ENV=development` untuk database dev. Isi `POSTGRES_DEV_HOST`, `POSTGRES_DEV_PORT`, `POSTGRES_DEV_DATABASE`, `POSTGRES_DEV_SCHEMA`, `POSTGRES_DEV_USER` dan `POSTGRES_DEV_PASSWORD` sesuai koneksi dev.
+
+Untuk menyiapkan server produksi, isi variabel yang sama dengan awalan `POSTGRES_PROD_`. Password boleh kosong jika server mengizinkan. Simpan kredensial hanya di `.env`.
+
+Periksa koneksi tanpa membuat tabel atau menarik data.
+
+~~~powershell
+.\.venv\Scripts\python.exe check_postgres.py
+~~~
+
+Perintah memeriksa nama database, schema, hak USAGE dan CREATE, serta keberadaan tabel ETL. Untuk memeriksa produksi, pilih `DB_ENV=production` di `.env` dan jalankan pemeriksaan tersebut. Variabel lingkungan Windows dapat mengalahkan nilai di file. Kembalikan `DB_ENV=development` setelah pemeriksaan.
+
+`APP_ENV` mengatur tanggal posisi. `DB_ENV` memilih tujuan PostgreSQL. Jadwal Windows memaksa `DB_ENV=development` dan tetap menggunakan H-1. Pembuatan tabel masuk Tahap 5B.

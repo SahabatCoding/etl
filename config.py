@@ -22,11 +22,39 @@ def read_date_config():
     return mode, os.getenv("AS_OF_DATE", ""), os.getenv("TIMEZONE", "").strip()
 
 
+def database_env():
+    load_environment()
+    mode = os.getenv("DB_ENV", "development").strip()
+    if mode not in ("development", "production"):
+        raise ConfigError("DB_ENV harus development atau production")
+    return mode
+
+
+def postgres_key(field):
+    mode = database_env()
+    prefix = "POSTGRES_DEV" if mode == "development" else "POSTGRES_PROD"
+    # Kompatibilitas konfigurasi development lama.
+    key = f"{prefix}_{field}"
+    if mode == "development" and not any(k.startswith("POSTGRES_DEV_") for k in os.environ):
+        return f"POSTGRES_{field}"
+    return key
+
+
+def postgres_schema():
+    key = postgres_key("SCHEMA")
+    value = os.getenv(key, "").strip()
+    if not value:
+        raise ConfigError(f"{key} belum diisi")
+    if "\x00" in value or len(value.encode("utf8")) > 63:
+        raise ConfigError(f"{key} tidak valid")
+    return value
+
+
 def read_config(prefix):
     load_environment()
 
     def required(field):
-        key = f"{prefix}_{field}"
+        key = postgres_key(field) if prefix == "POSTGRES" else f"{prefix}_{field}"
         value = os.getenv(key)
         if not value or not value.strip():
             raise ConfigError(f"{key} belum diisi")
@@ -38,15 +66,18 @@ def read_config(prefix):
 
     database = required("DATABASE")
     if prefix == "POSTGRES":
-        if database != "datamart_dev" or required("SCHEMA") != "bronze_promas":
-            raise ConfigError("Periksa POSTGRES_DATABASE dan POSTGRES_SCHEMA di .env.example")
+        postgres_schema()
+        if database_env() == "production" and postgres_key("PASSWORD") not in os.environ:
+            raise ConfigError(f"{postgres_key('PASSWORD')} belum diatur")
+        if database in ("postgres", "template0", "template1"):
+            raise ConfigError("Database sistem tidak boleh menjadi tujuan ETL")
 
     return {
         "host": required("HOST"),
         "port": int(port),
         "dbname" if prefix == "POSTGRES" else "database": database,
         "user": required("USER"),
-        "password": os.getenv("POSTGRES_PASSWORD", "") if prefix == "POSTGRES" else required("PASSWORD"),
+        "password": os.getenv(postgres_key("PASSWORD"), "") if prefix == "POSTGRES" else required("PASSWORD"),
         "connect_timeout": 10,
         "autocommit": True,
     }

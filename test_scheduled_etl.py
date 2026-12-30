@@ -15,7 +15,7 @@ import scheduled_etl as runner
 
 class ScheduledTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, APP_ENV="development", DRY_RUN="false",
+        self.enterContext(patch.dict(os.environ, APP_ENV="development", DB_ENV="production", DRY_RUN="false",
                                      REPLACE_PARTITION="true", TIMEZONE="Asia/Jakarta"))
         self.enterContext(patch("config.load_environment"))
 
@@ -24,6 +24,7 @@ class ScheduledTests(unittest.TestCase):
             self.assertEqual(runner.run([]), 130)
             execute.assert_called_once_with()
         self.assertEqual(os.environ["APP_ENV"], "production")
+        self.assertEqual(os.environ["DB_ENV"], "development")
         self.assertEqual(os.environ["DRY_RUN"], "true")
         self.assertEqual(os.environ["REPLACE_PARTITION"], "false")
 
