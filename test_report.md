@@ -1,0 +1,40 @@
+# Laporan pengujian ETL Outstanding V1
+
+Pengujian pada 30 Desember 2026 di Windows menggunakan Python 3.14. Tanggal posisi 27 Desember 2026 dipilih dari konfigurasi development dan diperiksa READY sebelum pengujian. Ukuran batch 50.000, jumlah kolom 79. Target adalah `datamart_dev`, tabel `bronze_promas."Outstanding"`.
+
+## Hasil per langkah
+
+- **9.1 Lulus.** Seluruh 79 unit test awal lulus. Setelah tambahan dua tes pembatas hasil, 81 tes lulus. Uji simulasi memastikan satu SELECT utama untuk beberapa batch, penolakan batas hasil pada mode commit, dan penghentian sebelum MySQL dibuka ketika SKIP.
+- **9.2 Lulus.** Empat skenario sintetis lulus di PostgreSQL. Uji tanpa commit, duplikasi antarbatch dan tanggal salah berakhir rollback. Uji commit dua batch menyimpan tiga baris. Koneksi kedua mengonfirmasi hasil dan data pembanding tetap utuh. Tabel uji telah dihapus.
+- **9.3 Lulus.** Satu batch 1.000 baris cocok dengan tujuan dalam transaksi. Sesudah rollback, koneksi kedua menemukan 0 baris.
+- **9.4 Lulus.** Satu batch 50.000 baris cocok dengan tujuan dalam transaksi. Sesudah rollback, koneksi kedua menemukan 0 baris.
+- **9.5 Lulus.** Uji penuh mencakup enam batch 50.000 dan satu batch 46.627. Total sumber dan tujuan masing-masing 346.627 sebelum rollback. Tidak ada duplikasi atau tanggal salah. Koneksi kedua melihat nol baris setelah rollback.
+- **9.6 Percobaan pertama terhenti.** Batch pertama 50.000 baris selesai dalam 38,63 detik. Saat batch kedua, PostgreSQL menunggu klien lebih dari lima menit dan sesi MySQL sudah tidak terlihat. Proses uji dihentikan sebelum commit. Koneksi kedua mengonfirmasi nol baris pada tanggal uji dan sesi lama PostgreSQL telah tertutup. Durasi akhir dan RAM puncak tidak tersedia. Penyebab gangguan koneksi belum terkonfirmasi. Sebelum pengulangan, batas waktu kirim sesi ETL dinaikkan dari 60 menjadi 3.600 detik. Nilai global MySQL tetap 60 detik. Semua 81 unit test lulus setelah perubahan.
+- **9.6 Lulus pada pengulangan.** Tujuh batch lolos validasi. PostgreSQL mengonfirmasi satu commit. Koneksi terpisah menemukan 346.627 baris dan 346.627 kontrak unik pada tanggal posisi.
+- **9.7 Lulus.** Pemanggilan ulang mode commit memeriksa PostgreSQL aktual. Pengaman uji pada fungsi koneksi MySQL mencatat nol percobaan. Program mengembalikan SKIP dalam 0,095 detik dengan RAM puncak 52,7 MiB. Verifikasi ulang tetap menghasilkan 346.627 baris dan 346.627 kontrak unik.
+
+## Performa penarikan aktual
+
+| Tahap | Mode | Batch | Sumber | Tujuan sebelum akhir transaksi | SELECT (detik) | Total (detik) | Baris/detik | RAM puncak (MiB) | Transaksi |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|
+| 9.3 | Uji terbatas | 1 | 1.000 | 1.000 | 0,743 | 3,559 | 281,0 | 57,8 | ROLLED BACK |
+| 9.4 | Uji terbatas | 1 | 50.000 | 50.000 | 0,725 | 33,238 | 1.504,3 | 237,1 | ROLLED BACK |
+| 9.5 | Uji penuh | 7 | 346.627 | 346.627 | 0,726 | 270,445 | 1.281,7 | 420,6 | ROLLED BACK |
+| 9.6a | Commit terhenti | 1 selesai | Belum lengkap | Belum dihitung | 0,740 | — | — | — | Sesi ditutup, 0 tersimpan |
+| 9.6b | Commit penuh | 7 | 346.627 | 346.627 | 0,767 | 225,997 | 1.533,8 | 421,3 | COMMITTED |
+
+### Durasi tiap batch dalam detik
+
+| Tahap | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 9.3 | 2,63 | — | — | — | — | — | — |
+| 9.4 | 32,14 | — | — | — | — | — | — |
+| 9.5 | 30,92 | 84,18 | 48,74 | 18,10 | 33,22 | 32,36 | 20,97 |
+| 9.6a | 38,63 | terhenti | — | — | — | — | — |
+| 9.6b | 43,82 | 66,01 | 25,59 | 29,06 | 15,26 | 19,36 | 23,50 |
+
+Waktu SELECT diukur dari eksekusi hingga metadata hasil diterima. Pembacaan baris berikutnya termasuk dalam durasi tiap batch bersama COPY. Durasi total diukur sejak awal fungsi utama hingga akhir ETL, tanpa verifikasi dari koneksi kedua. RAM puncak adalah peak working set Python pada Windows.
+
+## Batas verifikasi
+
+Validasi teknis lulus untuk volume aktual 346.627 baris. Kapasitas satu juta baris dan eksekusi Linux belum diuji. Jumlah sumber dihitung dari satu aliran SELECT per penarikan. Tidak ada laporan bisnis pembanding di proyek sehingga saldoPokok, saldoBunga dan saldoPokokReal belum direkonsiliasi. Mode commit hanya berlaku pada proses uji terkait. Konfigurasi lokal tetap DRY_RUN=true.

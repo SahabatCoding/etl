@@ -50,11 +50,11 @@ def copy_batches(names, batches, position, *, dry_run=True, table=TABLE):
     date_index = names.index("as_of_date")
     options = read_config("POSTGRES")
     options["autocommit"] = False
-    start = monotonic()
     with closing(psycopg.connect(**options)) as connection:
         try:
             try:
                 with connection.cursor() as cursor:
+                    start = monotonic()
                     for rows in batches:
                         report.read_batch(rows, date_index)
                         if report.error:
@@ -64,6 +64,7 @@ def copy_batches(names, batches, position, *, dry_run=True, table=TABLE):
                                 stream.write_row(row)
                         logging.info("Batch %03d | Baris %d | Total sementara %d | %.2f detik",
                                      report.batch_count, len(rows), report.source, monotonic() - start)
+                        start = monotonic()
                     else:
                         report.finish(cursor, target)
             except psycopg.errors.UniqueViolation:

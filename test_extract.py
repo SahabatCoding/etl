@@ -52,7 +52,9 @@ class ExtractTests(unittest.TestCase):
         self.assertEqual(lengths, [50000, 50000, 1])
         self.assertEqual(self.connect.call_args.kwargs["read_timeout"], 3600)
         self.assertIs(self.connect.call_args.kwargs["cursorclass"], extract.pymysql.cursors.SSCursor)
-        setup, query = self.cursor.execute.call_args_list
+        session, setup, query = self.cursor.execute.call_args_list
+        self.assertIn("SET SESSION net_write_timeout", session.args[0])
+        self.assertEqual(session.args[1], (3600,))
         self.assertEqual(setup.args, ("SET @tanggalNext := %s", (self.position,)))
         self.assertTrue(query.args[0].strip().startswith("SELECT"))
         self.assertIn("CAST(@tanggalNext AS DATE) AS as_of_date", query.args[0])
@@ -121,3 +123,20 @@ class ExtractTests(unittest.TestCase):
         self.connect.return_value.close.assert_called_once()
         self.assertIn("UNKNOWN", str(logs.output))
         self.assertNotIn("SUCCESS", str(logs.output))
+
+    def test_limit_requires_dry_run(self):
+        for mode, cap in [("false", 1000), ("true", 0), ("true", -1)]:
+            with patch.dict(os.environ, DRY_RUN=mode), self.assertLogs(level="ERROR"):
+                self.assertEqual(main.main(cap), 1)
+        self.connect.assert_not_called()
+        self.check.assert_not_called()
+
+    def test_limit_applies_to_outer_select_only(self):
+        self.copy.return_value = Validation(self.position, source=1, destination=1, complete=True,
+                                            duplicate=False, transaction="ROLLED BACK")
+        self.assertEqual(main.main(1000), 0)
+        session, setup, query = self.cursor.execute.call_args_list
+        self.assertIn("SET SESSION net_write_timeout", session.args[0])
+        self.assertEqual(session.args[1], (3600,))
+        self.assertTrue(query.args[0].endswith("GROUP BY trans_payctrl.idGadai\nLIMIT 1000"))
+        self.assertTrue(self.copy.call_args.kwargs["dry_run"])

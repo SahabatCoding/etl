@@ -1,5 +1,7 @@
 """Baca satu hasil SELECT Outstanding secara bertahap."""
+import logging
 from contextlib import closing, contextmanager
+from time import monotonic
 
 import pymysql
 
@@ -12,17 +14,27 @@ class ColumnMismatch(ValueError):
 
 
 @contextmanager
-def open_source(position, names, timeout):
+def open_source(position, names, timeout, *, limit=None):
     setup, _, query = mapping.SQL.read_text(encoding="utf8").partition(";")
     if setup.strip() != "SET @tanggalNext := ?" or not query.strip():
         raise ValueError("Format SQL Outstanding berubah")
+    if limit is not None:
+        if type(limit) is not int or limit <= 0:
+            raise ValueError("Batas hasil tidak valid")
+        query = query.rstrip().removesuffix(";") + f"\nLIMIT {limit}"
     options = read_config("MYSQL")
     options.update(read_timeout=timeout, cursorclass=pymysql.cursors.SSCursor)
     with closing(pymysql.connect(**options)) as connection:
         with connection.cursor() as cursor:
+            # Beri server waktu mengirim hasil saat klien sibuk COPY ke PostgreSQL.
+            # Hanya untuk sesi ini. Jangan turunkan timeout bawaan server.
+            cursor.execute("SET SESSION net_write_timeout = GREATEST(@@session.net_write_timeout, %s)",
+                           (min(timeout, 3600),))
             # SQLGlot membaca tanda ?, sedangkan PyMySQL memakai parameter %s.
             cursor.execute(setup.replace("?", "%s"), (position,))
+            start = monotonic()
             cursor.execute(query)
+            logging.info("SELECT MySQL sampai metadata hasil %.3f detik", monotonic() - start)
             actual = [col[0] for col in cursor.description or ()]
             if actual != names:
                 raise ColumnMismatch("Jumlah, nama, kapitalisasi atau urutan kolom tidak sesuai mapping")

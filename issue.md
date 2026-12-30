@@ -1,27 +1,27 @@
-# V1 Tahap 8 — Commit dan rollback PostgreSQL per tanggal posisi
+# V1 Tahap 9 — Pengujian menyeluruh ETL Outstanding dari MySQL ke PostgreSQL
 
-Simpan seluruh batch untuk satu tanggal posisi dalam satu transaksi. Gunakan hasil validasi #7 untuk menentukan apakah data boleh disimpan permanen.
+Uji alur V1 dari pemeriksaan tanggal hingga penyimpanan di `datamart_dev`, tabel `bronze_promas."Outstanding"`. Gunakan mekanisme transaksi dari #8. Lanjutkan ke langkah berikutnya hanya setelah langkah sebelumnya lulus.
 
-## Pekerjaan
+## Urutan pengujian
 
-- [ ] Tambahkan `DRY_RUN=true` ke `.env` lokal dan `.env.example`. Di `config.py`, gunakan mode uji jika variabel belum diatur. Tolak nilai selain `true` atau `false` sebelum penarikan dimulai.
-- [ ] Di `load.py`, pertahankan `autocommit=False`. Jalankan semua COPY dan validasi pada koneksi PostgreSQL yang sama. Jangan commit per batch.
-- [ ] Di `main.py`, tampilkan tanggal posisi, mode, hasil validasi, status transaksi, dan status akhir ETL tanpa mencetak kredensial atau data nasabah.
-- [ ] Tutup semua cursor dan koneksi saat proses berhasil, gagal, atau dihentikan.
+- [ ] **9.1** Jalankan seluruh unit test dengan `.\.venv\Scripts\python.exe -m unittest`.
+- [ ] **9.2** Jalankan `.\.venv\Scripts\python.exe integration_copy.py` dengan data sintetis di tabel terpisah. Verifikasi commit, rollback, dan data tanggal lain melalui koneksi kedua.
+- [ ] **9.3** Pilih tanggal posisi yang berstatus READY. Siapkan pembatas jumlah hasil khusus pengujian dan tarik maksimal 1.000 baris dari MySQL produksi dengan `DRY_RUN=true`.
+- [ ] **9.4** Uji satu batch penuh 50.000 baris dengan `DRY_RUN=true`. Ukuran batch mengatur jumlah baris sekali baca. Gunakan pembatas hasil untuk menghentikan uji setelah satu batch.
+- [ ] **9.5** Lepas pembatas hasil. Tarik seluruh data tanggal yang sama dengan `DRY_RUN=true`. Verifikasi dari koneksi kedua bahwa setiap dry run tidak meninggalkan baris baru.
+- [ ] **9.6** Setelah uji penuh lulus, jalankan ulang tanpa pembatas dengan `DRY_RUN=false`. Commit satu kali setelah validasi PASSED. Verifikasi jumlah baris tersimpan melalui koneksi kedua.
+- [ ] **9.7** Jalankan ulang untuk tanggal yang sudah tersimpan. Pastikan status SKIP muncul sebelum query MySQL dijalankan dan jumlah baris tetap sama.
 
-## Kriteria selesai
+## Kriteria keberhasilan
 
-- [ ] Jika tanggal sudah dimuat, pertahankan status SKIP dan jangan jalankan penarikan.
-- [ ] Jika validasi PASSED dan `DRY_RUN=false`, commit tepat satu kali. Tampilkan COMMITTED dan SUCCESS hanya setelah PostgreSQL mengonfirmasi commit.
-- [ ] Jika validasi PASSED dan `DRY_RUN=true`, lakukan rollback. Tampilkan hasil uji dan jelaskan bahwa data tidak disimpan.
-- [ ] Jika streaming, COPY, atau validasi gagal, batalkan seluruh transaksi tanggal tersebut dan tampilkan FAILED. Jika proses dihentikan sebelum commit, lakukan rollback juga. Tampilkan ROLLED BACK hanya jika rollback berhasil.
-- [ ] Jika koneksi terputus saat commit dan hasilnya belum diketahui, tampilkan UNKNOWN. Jangan mengulang otomatis. Minta pemeriksaan data tanggal tersebut sebelum penarikan ulang.
-- [ ] Data tanggal lain tetap utuh.
+- [ ] Setiap penarikan menjalankan SELECT utama satu kali dan mentransfer 79 kolom sesuai mapping. Proses seluruh batch, termasuk batch terakhir yang lebih kecil.
+- [ ] Jumlah baris sumber yang dibaca sama dengan jumlah tujuan untuk tanggal tersebut dan lebih dari nol. Tidak ada tanggal salah atau duplikasi kombinasi `as_of_date` dan `idGadai`.
+- [ ] Bedakan hasil validasi dari status transaksi. Jika hasil commit UNKNOWN, hentikan proses dan periksa data tujuan sebelum mencoba lagi.
+- [ ] Catat hasil tiap langkah di `test_report.md`, termasuk tanggal posisi, mode, jumlah batch dan baris, waktu tunggu query, durasi per batch dan total, baris per detik, penggunaan RAM Python, serta status transaksi.
+- [ ] Lengkapi `README.md` dengan panduan instalasi, konfigurasi, cara menjalankan ETL, serta arti status dan mode transaksi.
 
-## Pengujian
+## Catatan operasional
 
-- [ ] Perbarui unit test untuk kedua mode, konfigurasi tidak valid, kegagalan di tengah batch, validasi gagal, interupsi, serta commit yang hasilnya tidak diketahui.
-- [ ] Perbarui `integration_copy.py` menggunakan data sintetis di tabel uji terpisah. Pastikan COPY dan validasi sama-sama mengarah ke tabel uji. Jangan menulis ke `bronze_promas."Outstanding"` atau mengakses MySQL produksi.
-- [ ] Verifikasi dari koneksi kedua bahwa semua baris tersimpan setelah commit, tidak ada baris baru setelah rollback, dan data pembanding dari tanggal lain tetap utuh.
+Jadwalkan pengujian produksi saat aktivitas rendah. Dry run tetap menjalankan query dan COPY. Pembatasan hasil belum tentu mengurangi beban JOIN dan GROUP BY. Jangan izinkan commit untuk hasil yang dibatasi. Jangan mencatat kredensial atau data pribadi nasabah dalam log dan laporan.
 
-Dari folder proyek di Windows, jalankan `.\.venv\Scripts\python.exe -m unittest`, lalu `.\.venv\Scripts\python.exe integration_copy.py`.
+Jika laporan bisnis pembanding tersedia, rekonsiliasi total `saldoPokok`, `saldoBunga`, dan `saldoPokokReal` untuk tanggal yang sama. Catat jika angka tersebut belum dapat diverifikasi.
