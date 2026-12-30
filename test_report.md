@@ -95,3 +95,11 @@ Pengujian 30 Desember 2026 di Windows, zona waktu WIB.
 - Pemeriksaan baca saja berhasil pada host produksi yang berbeda dari development. Nama database dan schema keduanya sama, yaitu `datamart_dev` dan `bronze_promas`. Akun yang dipakai berbeda.
 - Schema produksi memberikan USAGE dan CREATE. Tabel Outstanding, monitoring dan checkpoint belum terdeteksi.
 - Tidak ada tabel atau data yang diubah.
+
+## V2 Tahap 5B - Persiapan PostgreSQL produksi
+
+- 121 unit test lulus dengan DB_ENV=development. Uji integrasi integration_prepare.py di development lulus untuk tiga tabel baru, pengulangan, tabel yang tersedia sebagian, default yang salah dan kegagalan setelah pembuatan tabel pertama. Rollback menjaga data lama dan koneksi lain memastikan objek sintetis tidak tersisa.
+- Pemeriksaan awal produksi menemukan nol tabel atau view di schema tujuan. Alamat koneksi cocok dengan host produksi dan berbeda dari development. Alamat internal PostgreSQL berbeda dari alamat yang digunakan klien. Database, akun, schema, USAGE dan CREATE sesuai.
+- Satu transaksi membuat Outstanding (79 kolom), etl_monitoring (12) dan cp_Outstanding (8). Koneksi kedua memeriksa identitas tabel, tipe objek, urutan, nama, tipe dan aturan NULL kolom, default, identity, kunci dan RANGE (as_of_date) pada induk. Ketiganya kosong.
+- Pengulangan --apply membuat nol tabel. Ketiganya tetap valid dan kosong. Pemeriksaan katalog akhir menemukan hanya tiga tabel tersebut dalam schema tujuan.
+- Tugas Windows H-1 tetap Ready tanpa --commit. Unit test memastikan peluncur tetap memakai development walau DB_ENV awal production. File .env tidak diubah. Tidak ada koneksi MySQL, penarikan data atau pembuatan partisi harian.

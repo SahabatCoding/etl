@@ -276,3 +276,40 @@ Periksa koneksi tanpa membuat tabel atau menarik data.
 Perintah memeriksa nama database, schema, hak USAGE dan CREATE, serta keberadaan tabel ETL. Untuk memeriksa produksi, pilih `DB_ENV=production` di `.env` dan jalankan pemeriksaan tersebut. Variabel lingkungan Windows dapat mengalahkan nilai di file. Kembalikan `DB_ENV=development` setelah pemeriksaan.
 
 `APP_ENV` mengatur tanggal posisi. `DB_ENV` memilih tujuan PostgreSQL. Jadwal Windows memaksa `DB_ENV=development` dan tetap menggunakan H-1. Pembuatan tabel masuk Tahap 5B.
+
+## V2 Tahap 5B - Menyiapkan tiga tabel PostgreSQL produksi
+
+Gunakan prepare_tables.py dari folder proyek. Perintah ini hanya menyiapkan struktur. Tidak perlu menjalankan main.py atau membuka MySQL. File metadata/column_mapping.json hasil Tahap 3 harus tersedia. Pastikan profil PostgreSQL development dan produksi dari Tahap 5A sudah diisi dengan benar.
+
+1. Buka PowerShell baru di folder proyek khusus untuk persiapan produksi. Pengaturan berikut hanya berlaku di sesi ini dan tidak mengubah file .env. Perintah tanpa opsi hanya memeriksa tabel. Jika muncul "Belum tersedia", lihat daftar tabel yang belum ada.
+
+~~~powershell
+$env:DB_ENV = 'production'
+.\.venv\Scripts\python.exe prepare_tables.py
+~~~
+
+2. Jika tujuan benar dan tabel memang perlu dibuat, jalankan perintah berikut satu kali di sesi yang sama.
+
+~~~powershell
+.\.venv\Scripts\python.exe prepare_tables.py --apply
+~~~
+
+3. Periksa log. Program mencocokkan alamat koneksi dan port dengan konfigurasi produksi, menolak alamat development, lalu memeriksa database, akun, schema, hak USAGE dan CREATE. Pemeriksaan alamat memakai tujuan koneksi klien karena alamat internal server bisa berbeda.
+4. Ketiga tabel diperiksa dalam satu transaksi. Jika ada struktur yang salah, proses berhenti dan perubahan dalam transaksi dibatalkan. Tabel yang sudah cocok dipertahankan beserta isinya. Jika ada perbedaan, periksa nama tabel dan kolom di pesan kesalahan sebelum melanjutkan. Jangan menghapus tabel lama.
+5. Sesudah commit, koneksi kedua memeriksa struktur dan memastikan tabel yang baru dibuat kosong. Jika koneksi kedua gagal, periksa kembali dengan perintah tanpa opsi. Perubahan yang sudah di-commit tetap tersimpan. Eksekusi ulang --apply pada struktur yang sesuai menghasilkan "Dibuat 0 tabel".
+
+| Tabel | Yang perlu diperiksa |
+|---|---|
+| Outstanding | 79 kolom, UNIQUE (as_of_date, idGadai), induk RANGE (as_of_date). Partisi harian dibuat saat penarikan. |
+| etl_monitoring | 12 kolom, primary key id otomatis. |
+| cp_Outstanding | 8 kolom, primary key position. |
+
+Tutup sesi persiapan produksi setelah selesai. Untuk uji sintetis gunakan profil development di sesi PowerShell terpisah. Skrip menolak profil produksi dan membatalkan transaksi uji di akhir.
+
+~~~powershell
+$env:DB_ENV = 'development'
+.\.venv\Scripts\python.exe -m unittest
+.\.venv\Scripts\python.exe integration_prepare.py
+~~~
+
+Tutup sesi uji setelah selesai. Penarikan data ke produksi masuk Tahap 5C. Peluncur Windows tetap menggunakan database development.

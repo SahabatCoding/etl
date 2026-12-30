@@ -11,6 +11,19 @@ from config import read_config, postgres_schema
 active = ContextVar("etl_monitor", default=None)
 
 
+def ensure_monitoring(executor, table):
+    executor.execute(sql.SQL("""
+        CREATE TABLE IF NOT EXISTS {} (
+            id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            job_name text NOT NULL, as_of_date date NOT NULL, dry_run boolean NOT NULL,
+            start_time timestamptz NOT NULL DEFAULT now(), end_time timestamptz,
+            duration_seconds double precision, total_rows bigint NOT NULL DEFAULT 0,
+            total_batch bigint NOT NULL DEFAULT 0, retry_count integer NOT NULL DEFAULT 0,
+            status text NOT NULL, error_message text
+        )
+    """).format(table))
+
+
 class Monitor:
     def __init__(self, day, dry_run, *, table="etl_monitoring"):
         self.db = None
@@ -21,16 +34,7 @@ class Monitor:
             options = read_config("POSTGRES")
             options["autocommit"] = True
             self.db = psycopg.connect(**options)
-            self.db.execute(sql.SQL("""
-                CREATE TABLE IF NOT EXISTS {} (
-                    id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                    job_name text NOT NULL, as_of_date date NOT NULL, dry_run boolean NOT NULL,
-                    start_time timestamptz NOT NULL DEFAULT now(), end_time timestamptz,
-                    duration_seconds double precision, total_rows bigint NOT NULL DEFAULT 0,
-                    total_batch bigint NOT NULL DEFAULT 0, retry_count integer NOT NULL DEFAULT 0,
-                    status text NOT NULL, error_message text
-                )
-            """).format(self.table))
+            ensure_monitoring(self.db, self.table)
             self.id = self.db.execute(sql.SQL("""
                 INSERT INTO {} (job_name,as_of_date,dry_run,status)
                 VALUES ('Outstanding',%s,%s,'RUNNING') RETURNING id
