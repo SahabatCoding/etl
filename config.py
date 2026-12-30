@@ -1,4 +1,4 @@
-"""Konfigurasi koneksi khusus tes Tahap 1."""
+"""Konfigurasi koneksi dan tanggal posisi ETL."""
 import os
 from pathlib import Path
 
@@ -9,8 +9,20 @@ class ConfigError(ValueError):
     """Hanya memuat nama variabel, tanpa nilai kredensial."""
 
 
-def read_config(prefix):
+def load_environment():
     load_dotenv(Path(__file__).with_name(".env"), interpolate=False, encoding="utf-8-sig")
+
+
+def read_date_config():
+    load_environment()
+    mode = os.getenv("APP_ENV", "").strip()
+    if mode not in ("development", "production"):
+        raise ConfigError("APP_ENV harus development atau production")
+    return mode, os.getenv("AS_OF_DATE", ""), os.getenv("TIMEZONE", "").strip()
+
+
+def read_config(prefix):
+    load_environment()
 
     def required(field):
         key = f"{prefix}_{field}"
@@ -37,4 +49,3 @@ def read_config(prefix):
         "connect_timeout": 10,
         "autocommit": True,
     }
-

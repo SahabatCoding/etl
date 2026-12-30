@@ -1,28 +1,25 @@
-# V1 Tahap 4 — Pembuatan dan validasi otomatis tabel Outstanding di PostgreSQL
+# V1 Tahap 5 — Penentuan dan validasi tanggal posisi Outstanding
 
-Gunakan hasil pemetaan #3 untuk membuat tabel `bronze_promas."Outstanding"` di database `datamart_dev` jika belum ada. Jika tabel sudah ada, periksa strukturnya tanpa mengubahnya.
+Tentukan tanggal posisi dan periksa apakah data tanggal tersebut sudah dimuat ke tabel PostgreSQL dari #4. Hanya status READY yang boleh dilanjutkan ke Tahap 6.
 
 ## Pekerjaan
 
-- [ ] Buat `create_table.py` menggunakan konfigurasi PostgreSQL dari `config.py`.
-- [ ] Baca dan validasi `metadata/column_mapping.json` sebelum membuat tabel. Jika file hilang atau tidak valid, hentikan proses dan jelaskan penyebabnya.
-- [ ] Buat 79 kolom sesuai nama, kapitalisasi, urutan, tipe data, dan aturan NULL pada mapping. Kolom `tanggalCair`, `idGadai`, dan `as_of_date` wajib terisi.
-- [ ] Saat membuat tabel, tambahkan satu aturan UNIQUE gabungan pada `as_of_date` dan `idGadai`. Satu kontrak hanya boleh muncul sekali per tanggal posisi.
-- [ ] Periksa struktur dan aturan UNIQUE melalui metadata PostgreSQL, baik untuk tabel baru maupun yang sudah ada. Jika berbeda, tampilkan perbedaan yang ditemukan.
-- [ ] Gunakan satu transaksi. Commit setelah validasi berhasil, rollback jika gagal, dan selalu tutup koneksi.
-- [ ] Buat `test_create_table.py` untuk menguji skenario berhasil dan gagal.
-
-## Batasan
-
-Jangan mengakses MySQL, menarik atau memuat data, menghapus atau mengubah tabel yang sudah ada, maupun membuat partition atau staging.
-
-## Cara uji di Windows
-
-Dari folder proyek, jalankan `.\.venv\Scripts\python.exe -m unittest test_create_table`. Setelah tes lulus, jalankan `.\.venv\Scripts\python.exe create_table.py` dua kali untuk memastikan proses aman diulang.
+- [ ] Tambahkan `APP_ENV`, `AS_OF_DATE`, dan `TIMEZONE` ke `.env` lokal dan `.env.example`. Baca melalui `config.py`. Gunakan `Asia/Jakarta` sebagai contoh zona waktu.
+- [ ] Buat `date_control.py`. Saat `development`, wajibkan `AS_OF_DATE` dalam format `YYYY-MM-DD` dan pastikan tanggal benar-benar ada di kalender.
+- [ ] Saat `production`, abaikan tanggal manual. Hitung H-1 berdasarkan tanggal hari ini di zona waktu yang dikonfigurasi.
+- [ ] Gunakan `EXISTS` dengan parameter tanggal untuk memeriksa `as_of_date` di `datamart_dev`, tabel `bronze_promas."Outstanding"`. Tutup koneksi meskipun pemeriksaan gagal.
+- [ ] Kembalikan tanggal posisi dan status agar Tahap 6 dapat memakai tanggal yang sama untuk `@tanggalNext` dan `as_of_date`.
+- [ ] Buat `test_date_control.py` untuk menguji kedua mode, pergantian tahun, tanggal tidak valid, dan semua status di bawah.
 
 ## Kriteria selesai
 
-- [ ] Tabel tujuan tersedia dengan 79 kolom sesuai mapping dan aturan UNIQUE gabungan yang benar.
-- [ ] Eksekusi kedua berhasil tanpa membuat ulang tabel atau menambah aturan UNIQUE ganda.
-- [ ] Tes simulasi membuktikan bahwa mapping tidak valid atau struktur berbeda menghasilkan FAILED tanpa mengubah tabel lama.
-- [ ] Tes simulasi membuktikan bahwa kegagalan validasi setelah pembuatan memicu rollback. Koneksi ditutup saat berhasil maupun gagal.
+- [ ] **READY** jika tanggal valid dan belum ada baris untuk tanggal tersebut.
+- [ ] **SKIP** jika minimal satu baris sudah ada untuk tanggal tersebut. Hentikan proses tanpa menarik ulang data.
+- [ ] **FAILED** jika konfigurasi tidak valid atau pemeriksaan PostgreSQL gagal. Hentikan proses dan tampilkan penyebab tanpa kredensial.
+- [ ] Semua tes lulus dan koneksi selalu ditutup.
+
+## Batasan dan cara uji
+
+Tahap ini hanya membaca status ketersediaan tanggal di PostgreSQL. Jangan mengakses MySQL, menjalankan query Outstanding, mengubah data, atau melakukan COPY. Gunakan simulasi untuk menguji tanggal yang sudah dimuat tanpa menambah data uji.
+
+Dari folder proyek di Windows, jalankan `.\.venv\Scripts\python.exe -m unittest test_date_control`, lalu `.\.venv\Scripts\python.exe date_control.py` untuk memeriksa tanggal sesuai konfigurasi lokal.
