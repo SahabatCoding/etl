@@ -1,0 +1,160 @@
+{
+  "tblarea": [
+    "idArea",
+    "namaArea"
+  ],
+  "tblcabang": [
+    "headCabang",
+    "idArea",
+    "idCabang",
+    "idWilayah",
+    "kodeCabang",
+    "namaCabang"
+  ],
+  "tblcustomer": [
+    "alamatDomisili",
+    "alamatKtp",
+    "cif",
+    "hp",
+    "idCustomer",
+    "idKelurahanDomisili",
+    "idKelurahanKtp",
+    "idKontakEmergency",
+    "idPekerjaan",
+    "idPekerjaanPasangan",
+    "idSektorEkonomi",
+    "idSumberDana",
+    "jenisKelamin",
+    "namaCustomer",
+    "noEmergency",
+    "noKtp",
+    "noWhatsApp",
+    "rtDomisili",
+    "rtKtp",
+    "rwDomisili",
+    "rwKtp",
+    "statusPerkawinan",
+    "tanggalLahir",
+    "telepon",
+    "tempatLahir"
+  ],
+  "tblkelurahan": [
+    "idKelurahan",
+    "kodepos",
+    "namaKabupaten",
+    "namaKecamatan",
+    "namaProvinsi",
+    "namakelurahan"
+  ],
+  "tblkontak_emergency": [
+    "id",
+    "status_kontak"
+  ],
+  "tblpartner": [
+    "idPartner",
+    "namaPartner"
+  ],
+  "tblpekerjaan": [
+    "idPekerjaan",
+    "namaPekerjaan"
+  ],
+  "tblproduk": [
+    "idJenisProduk",
+    "idProduk",
+    "kodeProduk"
+  ],
+  "tblsektorekonomi": [
+    "idSektorEkonomi",
+    "namaSektorEkonomi"
+  ],
+  "tblsettingjf": [
+    "idJf",
+    "namaPendana"
+  ],
+  "tblsumberdana": [
+    "idSumberDana",
+    "namaSumberDana"
+  ],
+  "tbltujuantransaksi": [
+    "idTujuanTransaksi",
+    "namaTujuanTransaksi"
+  ],
+  "tblwilayah": [
+    "idWilayah",
+    "kd_wilayah",
+    "namaWilayah"
+  ],
+  "tran_fapg": [
+    "idFAPG",
+    "stleAntam",
+    "stleBuyback"
+  ],
+  "tran_taksiran": [
+    "avgKarat",
+    "beratBersih",
+    "beratKotor",
+    "idTaksiran",
+    "jumlahBarang",
+    "karat",
+    "namaJaminan",
+    "sumBeratBersih",
+    "totalTaksiran"
+  ],
+  "trans_funding": [
+    "idFunding",
+    "idPartner"
+  ],
+  "trans_fundingdetail": [
+    "idFunding",
+    "idGadai",
+    "tglUnpledging"
+  ],
+  "trans_gadai": [
+    "biayaAdmin",
+    "idAsalJaminan",
+    "idCabang",
+    "idFAPG",
+    "idGadai",
+    "idProduk",
+    "idTaksiran",
+    "idTujuanTransaksi",
+    "lamaPinjaman",
+    "nilaiPinjaman",
+    "noSbg",
+    "rateFlat",
+    "statusAplikasi",
+    "tglJatuhTempo"
+  ],
+  "trans_gadaijf": [
+    "idGadai",
+    "idJf",
+    "isApprove",
+    "porsiJf",
+    "rateJf"
+  ],
+  "trans_payctrl": [
+    "adminPenjualanHutang",
+    "angsuranKe",
+    "bungaFull",
+    "idCustomer",
+    "idGadai",
+    "statusPinjaman",
+    "tanggalJtCicilan",
+    "tanggalPelunasan",
+    "tanggalPencairan",
+    "titipan"
+  ],
+  "trans_payment_schedule": [
+    "angsuranKe",
+    "bungaAngsuran",
+    "idGadai",
+    "pokokAngsuran",
+    "tglAwal",
+    "tglJatuhTempo",
+    "tglLunas"
+  ],
+  "trans_pembayarancicilan": [
+    "angsuranKe",
+    "idGadai"
+  ]
+}
