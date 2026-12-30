@@ -18,5 +18,7 @@ Kerjakan per tahap. Lanjut setelah tahap sebelumnya berhasil. Gunakan bahasa yan
 
 1. Siapkan parent table dan partition harian berdasarkan `as_of_date`.
 2. COPY ke staging, validasi, lalu attach partition. Replace hanya untuk penarikan ulang yang diminta, tanpa duplikasi tanggal.
-3. Tambahkan retry otomatis dan resume batch.
+3. Kerjakan Tahap 3A dan 3B secara berurutan. Uji 3A sebelum lanjut ke 3B.
+   - **3A - Retry otomatis.** Pertahankan satu transaksi per tanggal. Jika terjadi gangguan sementara, ulangi dari awal setelah rollback terkonfirmasi atau jika transaksi belum dimulai. Atur batas percobaan dan jeda bertahap di `.env`. Jangan retry jika konfigurasi atau validasi gagal, atau status commit `UNKNOWN`.
+   - **3B - Resume batch dan checkpoint.** Simpan setiap batch staging dan checkpoint dalam satu transaksi per batch. Kunci tanggal selama proses berjalan. Lanjutkan dari `idGadai` terakhir dengan urutan yang konsisten hanya jika sumber dipastikan tetap sama. Jika tidak, ulangi tanggal tersebut dari awal. Setelah semua data lolos validasi, lakukan attach atau replace dalam satu transaksi. `DRY_RUN` tidak boleh meninggalkan data atau checkpoint permanen.
 4. Tambahkan tabel monitoring ETL dan penjadwalan otomatis di Linux.

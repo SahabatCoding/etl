@@ -1,6 +1,7 @@
 """Konfigurasi koneksi dan tanggal posisi ETL."""
 import os
 from pathlib import Path
+from threading import TIMEOUT_MAX
 
 from dotenv import load_dotenv
 
@@ -77,3 +78,20 @@ def read_dry_run():
 
 def read_replace():
     return read_flag("REPLACE_PARTITION", "false")
+
+
+def read_retry_config():
+    enabled = read_flag("RETRY_ENABLED", "true")
+
+    def number(key, default, minimum):
+        raw = os.getenv(key, default).strip()
+        if not raw.isascii() or not raw.isdigit() or len(raw) > 9 or int(raw) < minimum:
+            raise ConfigError(f"{key} harus bilangan bulat minimal {minimum}")
+        return int(raw)
+
+    retries = number("MAX_RETRIES", "3", 0)
+    delay = number("RETRY_DELAY", "30", 1)
+    # Batasi eksponen sebelum menghitung jeda terakhir.
+    if retries and (retries > int(TIMEOUT_MAX).bit_length() or delay * 2 ** (retries - 1) > TIMEOUT_MAX):
+        raise ConfigError("Jeda terakhir terlalu besar. Kurangi MAX_RETRIES atau RETRY_DELAY")
+    return (retries if enabled else 0), delay

@@ -1,4 +1,4 @@
-# ETL Outstanding V2 - Tahap 2
+# ETL Outstanding V2 - Tahap 3A
 
 Program Python ini menyalin satu snapshot pinjaman per tanggal dari MySQL ke PostgreSQL `datamart_dev`, tabel `bronze_promas."Outstanding"`. Kunci uniknya adalah pasangan `as_of_date` dan `idGadai`. Program mengunci pasangan tabel dan tanggal selama transaksi. Proses kedua untuk tanggal yang sama berhenti sebelum membuka MySQL. Pemeriksaan mandiri date_control.py melepas kunci saat selesai.
 
@@ -27,6 +27,9 @@ Isi host, port, database, pengguna dan password kedua koneksi di `.env`. Gunakan
 | MYSQL_READ_TIMEOUT | Batas waktu tunggu baca MySQL dalam detik, contoh 3600. Sesi ETL juga meminta waktu kirim paling sedikit sebesar nilai ini hingga 3600 detik, tanpa menurunkan nilai server atau mengubah konfigurasi global. |
 | REPLACE_PARTITION | Default `false` melewati tanggal yang berisi data. Gunakan `true` hanya untuk penarikan ulang yang diminta. |
 | DRY_RUN | Pakai huruf kecil. `true` untuk rollback, `false` untuk commit setelah validasi. Default jika belum diatur adalah `true`. |
+| RETRY_ENABLED | Default `true`. Gunakan `false` untuk menjalankan satu percobaan saja. |
+| MAX_RETRIES | Jumlah pengulangan setelah percobaan awal. Default `3`. Nilai `0` mematikan retry. |
+| RETRY_DELAY | Jeda awal dalam detik, bilangan bulat positif. Default `30`. |
 
 ## Persiapan sebelum penarikan pertama
 
@@ -72,6 +75,14 @@ Partisi lama tetap terhubung selama penarikan. Saat pertukaran, pembacaan induk 
 4. Untuk penggantian permanen yang memang diminta, set `DRY_RUN=false` dan jalankan kembali tanpa `--limit`. Periksa COMMITTED, nama backup, dan jumlah baris dari sesi lain.
 5. Segera kembalikan `REPLACE_PARTITION=false`, `DRY_RUN=true`, serta mode dan tanggal semula, termasuk jika proses gagal. Jika status UNKNOWN, periksa data sebelum mengulang. Pastikan tidak ada variabel lingkungan proses yang menimpa file.
 
+## Retry otomatis
+
+Jika koneksi terputus, terjadi timeout atau deadlock yang dikenali, program hanya mengulang jika transaksi belum dimulai atau rollback sudah terkonfirmasi. Dengan pengaturan awal, ada maksimal empat percobaan. Jeda sebelum masing-masing retry adalah 30, 60 dan 120 detik.
+
+Program menutup koneksi dan melepas kunci sebelum menunggu. Setiap retry membuka koneksi baru, mengunci tanggal yang sama dan memeriksa statusnya lagi. Jika statusnya SKIP, proses selesai tanpa membuka MySQL. Jika penarikan diperlukan, query dijalankan lagi dari batch pertama. Mode dry run dan batas hasil tetap sama.
+
+Kesalahan konfigurasi, autentikasi, struktur kolom, validasi, duplikasi, interupsi dan gangguan yang tidak dikenali menghentikan proses. Jika rollback gagal atau commit berstatus UNKNOWN, periksa data tujuan sebelum menjalankan ulang.
+
 ## Pengujian
 
 ```powershell
@@ -94,7 +105,7 @@ Pilih waktu sepi, gunakan `REPLACE_PARTITION=false`, dan pastikan tanggal bersta
 
 Ketiganya menjalankan query MySQL dan COPY sungguhan. LIMIT membatasi hasil SELECT luar tetapi JOIN dan agregasi masih bisa berat. Mode uji dapat menghasilkan aktivitas disk dan log transaksi PostgreSQL walaupun data dibatalkan.
 
-Untuk menyimpan hasil penuh, pastikan tanggal dan database tujuan benar, set `DRY_RUN=false`, lalu jalankan `.\.venv\Scripts\python.exe main.py` tanpa batas. Program menolak `--limit` dalam mode commit. Query utama dijalankan sekali per penarikan. Satu transaksi mencakup semua batch. Kembalikan mode ke `true` setelah pengujian. Jalankan ulang tanggal yang sama untuk membuktikan SKIP.
+Untuk menyimpan hasil penuh, pastikan tanggal dan database tujuan benar, set `DRY_RUN=false`, lalu jalankan `.\.venv\Scripts\python.exe main.py` tanpa batas. Program menolak `--limit` dalam mode commit. Query utama dijalankan sekali per percobaan. Satu transaksi mencakup semua batch. Kembalikan mode ke `true` setelah pengujian. Jalankan ulang tanggal yang sama untuk membuktikan SKIP.
 
 Verifikasi dari sesi PostgreSQL lain dengan tanggal yang sesuai. Untuk tanggal yang sebelumnya kosong, hasil sesudah dry run harus nol. Setelah commit, kedua angka harus sama dengan jumlah sumber pada proses commit.
 

@@ -1,4 +1,4 @@
-"""ETL Outstanding V2 Tahap 2. Mode uji aktif secara default."""
+"""ETL Outstanding V2 Tahap 3A. Mode uji aktif secara default."""
 import argparse
 import logging
 
@@ -7,11 +7,47 @@ from time import monotonic
 import psutil
 
 import mapping
-from config import ConfigError, read_batch_config, read_dry_run, read_replace
+from config import ConfigError, read_batch_config, read_dry_run, read_replace, read_retry_config
 from create_table import ValidationError, load_columns
 from date_control import locked_date, resolve_date
 from extract import ColumnMismatch, batches, open_source
 from load import CommitUnknown, copy_batches
+from retry import Retryable, run_with_retry, transient_reason
+
+
+def run_once(position, replace, dry_run, limit):
+    with locked_date(position, replace) as (connection, check):
+        logging.info("%s | Tanggal posisi %s | %s", check.status, position, check.reason)
+        if check.status not in ("READY", "REPLACE"):
+            return check, None
+
+        size, timeout = read_batch_config()
+        columns = load_columns(mapping.OUTPUT)
+        names = [column[0] for column in columns]
+        logging.info("Batch %d | Kolom %d", size, len(names))
+        loading = False
+        failure = None
+        try:
+            with open_source(position, names, timeout, limit=limit) as cursor:
+                loading = True
+                try:
+                    report = copy_batches(connection, columns, batches(cursor, size), position,
+                                          dry_run=dry_run, replace=check.status == "REPLACE")
+                except (Retryable, CommitUnknown, KeyboardInterrupt) as error:
+                    failure = error
+                    raise
+        except Exception as error:
+            # SSCursor bisa gagal lagi saat menutup stream yang terputus.
+            if failure is not None and error is not failure:
+                raise failure from None
+            # Sesudah COPY dimulai hanya load.py yang mengetahui hasil transaksi.
+            if not loading:
+                reason = transient_reason(error)
+                if reason:
+                    connection.rollback()
+                    raise Retryable(f"{reason}, rollback sebelum COPY berhasil") from None
+            raise
+        return check, report
 
 
 def main(limit=None):
@@ -27,21 +63,13 @@ def main(limit=None):
             logging.info("Batas hasil uji %d", limit)
         position = resolve_date()
         replace = read_replace()
-        with locked_date(position, replace) as (connection, check):
-            logging.info("%s | Tanggal posisi %s | %s", check.status, position, check.reason)
-            if check.status not in ("READY", "REPLACE"):
-                return 0 if check.status == "SKIP" else 1
-
-            step = "konfigurasi dan mapping"
-            size, timeout = read_batch_config()
-            columns = load_columns(mapping.OUTPUT)
-            names = [column[0] for column in columns]
-            logging.info("Batch %d | Kolom %d", size, len(names))
-            step = "query MySQL"
-            with open_source(position, names, timeout, limit=limit) as cursor:
-                step = "COPY ke staging dan attach"
-                report = copy_batches(connection, columns, batches(cursor, size), position,
-                                      dry_run=dry_run, replace=check.status == "REPLACE")
+        retries, delay = read_retry_config()
+        step = "penarikan dan pemuatan"
+        check, report = run_with_retry(
+            position, lambda: run_once(position, replace, dry_run, limit), retries, delay
+        )
+        if report is None:
+            return 0 if check.status == "SKIP" else 1
         if not report.passed:
             logging.error("FAILED | Validasi gagal | %s", report.transaction)
             return 1
@@ -53,9 +81,11 @@ def main(limit=None):
             return 0
         logging.error("FAILED | Status transaksi tidak sesuai mode")
         return 1
+    except Retryable:
+        return 1
     except CommitUnknown:
         logging.error("UNKNOWN | Periksa data tanggal %s sebelum menarik ulang. Tidak ada retry otomatis.",
-                      check.as_of_date)
+                      position)
         return 2
     except (ConfigError, ColumnMismatch, ValidationError) as error:
         logging.error("FAILED | %s", error)

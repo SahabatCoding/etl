@@ -55,3 +55,11 @@ Validasi teknis lulus untuk volume aktual 346.627 baris. Kapasitas satu juta bar
 - Koneksi pemeriksa terpisah melihat satu partisi aktif per tanggal. Dua kali replace menyimpan dua backup berbeda. Data tanggal pembanding tetap utuh dan tidak ada staging tersisa.
 - Hasil FAILED pada duplikasi dan simulasi gangguan setelah DETACH memang diharapkan. Rollback mempertahankan partisi semula. Dry run juga mengembalikan keadaan sebelum pengujian.
 - Uji regresi integration_copy.py dan integration_partition.py lulus. Pengujian date_control.py pada 2026-12-27 menghasilkan SKIP dengan replace nonaktif dan REPLACE saat diaktifkan hanya untuk proses pemeriksaan. Tidak ada penarikan MySQL maupun penggantian partisi asli.
+
+## V2 Tahap 3A - Retry otomatis
+
+- Semua 104 unit test lulus. Simulasi jeda mencatat 30, 60 dan 120 detik untuk empat percobaan. Saat retry dinonaktifkan atau batasnya nol, hanya ada satu percobaan.
+- Pengujian mencakup pemeriksaan ulang tanggal hingga SKIP, kegagalan autentikasi dan validasi, interupsi, rollback tidak terkonfirmasi, commit UNKNOWN, serta penolakan commit dengan batas hasil.
+- integration_staging.py lulus dengan tabel PostgreSQL terpisah. Timeout disimulasikan setelah ID 3 dan 6 ditulis di dua batch. Saat jeda, koneksi sudah tertutup, kunci dapat diambil lagi, partisi lama berisi ID 1 dan 2, dan staging sudah bersih.
+- Percobaan kedua menulis ID 3, 6 dan 7 dari awal. Koneksi pemeriksa menemukan satu partisi aktif tanpa duplikasi dan satu backup berisi ID 1 dan 2. Simulasi deadlock berulang setelah DETACH mempertahankan partisi lama saat batas retry tercapai.
+- Dry run tidak menyimpan perubahan. Jeda dan gangguan disimulasikan tanpa mengakses MySQL produksi.

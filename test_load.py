@@ -112,7 +112,7 @@ class LoadTests(unittest.TestCase):
 
     def test_server_rejected_commit(self):
         self.conn.commit.side_effect = load.psycopg.errors.SerializationFailure("rejected")
-        with self.assertRaises(load.psycopg.errors.SerializationFailure):
+        with self.assertRaises(load.Retryable):
             load.copy_batches(self.conn, self.columns, [self.rows], self.position, dry_run=False)
         self.conn.commit.assert_called_once()
         self.conn.rollback.assert_called_once()

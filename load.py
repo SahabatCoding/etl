@@ -9,6 +9,7 @@ from create_table import TABLE, ValidationError
 from partition import publish, qualified
 from staging import create_staging
 from validate import Validation
+from retry import Retryable, transient_reason
 
 
 class CommitUnknown(Exception):
@@ -33,6 +34,9 @@ def commit(connection, report):
         state = getattr(error, "sqlstate", None)
         if state and state.startswith(("23", "40")) and state != "40003":
             rollback(connection, report)
+            reason = transient_reason(error)
+            if reason:
+                raise Retryable(f"{reason}, commit ditolak dan rollback berhasil") from None
             raise
         raise CommitUnknown from None
     report.transaction = "COMMITTED"
@@ -47,6 +51,7 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
     report = Validation(position)
     names = [col[0] for col in columns]
     date_index = names.index("as_of_date")
+    retry_reason = None
     backup = None
     step = "Persiapan staging"
     try:
@@ -83,6 +88,8 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
             report.error = str(error)
         except Exception as error:
             report.error = f"{step} gagal ({type(error).__name__})"
+            if not report.wrong_dates and not report.duplicate:
+                retry_reason = transient_reason(error)
         report.log()
     except BaseException:
         rollback(connection, report)
@@ -93,4 +100,6 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
             logging.info("Backup partisi lama: %s", backup)
     else:
         rollback(connection, report)
+        if retry_reason:
+            raise Retryable(f"{step}: {retry_reason}, rollback berhasil")
     return report

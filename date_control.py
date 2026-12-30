@@ -10,6 +10,7 @@ import psycopg
 from config import ConfigError, read_config, read_date_config, read_replace
 from create_table import SCHEMA, TABLE
 from partition import current_day
+from retry import Retryable, transient_reason
 
 
 class DateCheck(NamedTuple):
@@ -48,17 +49,31 @@ def decide(position, filled, replace):
 def locked_date(position, replace, base=TABLE):
     options = read_config("POSTGRES")
     options["autocommit"] = False
-    with closing(psycopg.connect(**options)) as connection:
-        with connection.cursor() as cursor:
-            cursor.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s), %s)",
-                           (f"{SCHEMA}.{base}", position.toordinal()))
-            if cursor.fetchone() != (True,):
-                check = DateCheck("FAILED", position, "Tanggal sedang diproses")
-            else:
-                cursor.execute("SET LOCAL lock_timeout = '5s'")
-                cursor.execute("SET LOCAL DateStyle = 'ISO, YMD'")
-                _, filled = current_day(cursor, position, base)
-                check = decide(position, filled, replace)
+    try:
+        db = psycopg.connect(**options)
+    except Exception as error:
+        reason = transient_reason(error)
+        if reason:
+            raise Retryable(f"{reason}, transaksi belum dimulai") from None
+        raise
+    with closing(db) as connection:
+        try:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s), %s)",
+                               (f"{SCHEMA}.{base}", position.toordinal()))
+                if cursor.fetchone() != (True,):
+                    check = DateCheck("FAILED", position, "Tanggal sedang diproses")
+                else:
+                    cursor.execute("SET LOCAL lock_timeout = '5s'")
+                    cursor.execute("SET LOCAL DateStyle = 'ISO, YMD'")
+                    _, filled = current_day(cursor, position, base)
+                    check = decide(position, filled, replace)
+        except Exception as error:
+            reason = transient_reason(error)
+            if reason:
+                connection.rollback()
+                raise Retryable(f"{reason}, pemeriksaan tanggal di-rollback") from None
+            raise
         # Commit/rollback di load.py. Tutup koneksi juga melepas kunci saat SKIP.
         yield connection, check
 
@@ -69,7 +84,7 @@ def check_date():
         position = resolve_date()
         with locked_date(position, read_replace()) as (_, check):
             return check
-    except ValueError as error:
+    except (ValueError, Retryable) as error:
         return DateCheck("FAILED", position, str(error))
     except psycopg.Error as error:
         return DateCheck("FAILED", position, f"PostgreSQL {type(error).__name__}")

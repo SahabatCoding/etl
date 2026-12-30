@@ -13,6 +13,7 @@ from create_table import SCHEMA, create_statement, load_columns
 from date_control import locked_date
 from load import copy_batches
 from partition import day_name, ensure_day, qualified
+from retry import Retryable, run_with_retry
 
 
 def require(ok, reason):
@@ -99,10 +100,52 @@ def run():
                 fault.assert_called_once()
             verify([1, 2], [])
             print("PASS rollback replace, duplikasi, dan kegagalan setelah DETACH")
-            process([3], "REPLACE", replace=True)
-            verify([3], [[1, 2]])
+            with patch("partition.attach", side_effect=psycopg.errors.DeadlockDetected()), \
+                    patch("retry.sleep") as wait:
+                try:
+                    run_with_retry(day, lambda: process([3], "REPLACE", replace=True), 1, 30)
+                except Retryable:
+                    wait.assert_called_once_with(30)
+                else:
+                    raise RuntimeError("Deadlock terus-menerus harus gagal")
+            verify([1, 2], [])
+            print("PASS batas retry setelah DETACH, partisi lama utuh")
+
+            attempts = []
+            connections = []
+            key_index = [c[0] for c in columns].index("idGadai")
+            original_write = psycopg.Copy.write_row
+
+            def write(stream, record):
+                original_write(stream, record)
+                attempts[-1].append(record[key_index])
+                if attempts == [[3, 6]]:
+                    raise TimeoutError("Simulasi gangguan di tengah batch kedua")
+
+            def attempt():
+                with locked_date(day, True, base) as (conn, check):
+                    require(check.status == "REPLACE", "Gagal mengunci ulang")
+                    connections.append(conn)
+                    attempts.append([])
+                    return copy_batches(conn, columns, [[row(3)], [row(6), row(7)]],
+                                        day, dry_run=False, replace=True, base=base)
+
+            def pause(seconds):
+                require(seconds == 30 and connections[-1].closed, "Koneksi belum ditutup")
+                verify([1, 2], [])
+                with locked_date(day, True, base) as (_, check):
+                    require(check.status == "REPLACE", "Kunci belum dilepas")
+
+            with patch("retry.sleep", side_effect=pause) as wait, \
+                    patch.object(psycopg.Copy, "write_row", write):
+                result = run_with_retry(day, attempt, 1, 30)
+                wait.assert_called_once_with(30)
+            require(result.transaction == "COMMITTED" and attempts == [[3, 6], [3, 6, 7]],
+                    "Retry tidak dimulai dari batch pertama")
+            verify([3, 6, 7], [[1, 2]])
+            print("PASS retry dari batch pertama tanpa duplikasi atau staging tersisa")
             process([4, 5], "REPLACE", replace=True)
-            verify([4, 5], [[1, 2], [3]])
+            verify([4, 5], [[1, 2], [3, 6, 7]])
             print("PASS REPLACE berulang dan backup unik")
             empty_day = date(2000, 1, 3)
             with observer.transaction(), observer.cursor() as cur:
