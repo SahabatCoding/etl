@@ -1,5 +1,7 @@
 """Pembuatan dan verifikasi partisi harian dalam transaksi pemanggil."""
 import argparse
+import logging
+from time import monotonic
 from uuid import uuid4
 from datetime import date, timedelta
 
@@ -67,6 +69,7 @@ def attach(cursor, base, name, day):
 
 
 def publish(cursor, stage, day, expected_count, *, replace, base=TABLE):
+    started = monotonic()
     name = day_name(day, base)
     # Tahan kunci DDL hanya saat pertukaran. Baca ulang kondisi sebelum DETACH.
     cursor.execute(sql.SQL("LOCK TABLE ONLY {} IN ACCESS EXCLUSIVE MODE").format(qualified(base)))
@@ -94,6 +97,7 @@ def publish(cursor, stage, day, expected_count, *, replace, base=TABLE):
     ).format(qualified(base)), (day,))
     if cursor.fetchall() != [(stage_id, expected_count)]:
         raise ValidationError("Verifikasi hasil melalui induk gagal")
+    logging.info("Attach dan verifikasi %.3f detik", monotonic() - started)
     return backup
 
 

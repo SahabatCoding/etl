@@ -150,13 +150,16 @@ def progress(rows, batches, totals):
         monitor.update(rows=rows, batches=batches, source=totals.snapshot())
 
 
-def record_staging(cursor, target):
-    """Baca lewat transaksi ETL agar COPY yang belum di-commit juga terlihat."""
-    monitor = active.get()
-    if monitor is None:
-        return
+def record_staging(cursor, target, day):
+    """Satu hasil agregasi dari transaksi ETL yang sama, termasuk saat dry run."""
     cursor.execute(sql.SQL("""
-        SELECT COUNT(*), SUM("pokokAwal"), SUM("saldoPokok"), SUM("saldoBunga")
+        SELECT COUNT(*), SUM("pokokAwal"), SUM("saldoPokok"), SUM("saldoBunga"),
+               COUNT(*) FILTER (WHERE as_of_date IS DISTINCT FROM %s),
+               COUNT("idGadai"), COUNT(DISTINCT "idGadai")
         FROM {}
-    """).format(target))
-    monitor.update(staging=cursor.fetchone())
+    """).format(target), (day,))
+    row = cursor.fetchone()
+    monitor = active.get()
+    if monitor and row and len(row) == 7:
+        monitor.update(staging=row[:4])
+    return row

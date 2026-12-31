@@ -52,9 +52,10 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
     report = Validation(position)
     names = [col[0] for col in columns]
     date_index = names.index("as_of_date")
-    totals = monitoring.SourceTotals(names) if monitoring.active.get() else None
+    totals = monitoring.SourceTotals(names)
     retry_reason = None
     backup = None
+    finalizing = False
     step = "Persiapan staging"
     try:
         try:
@@ -75,17 +76,15 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
                             stream.write_row(row)
                     logging.info("Batch %03d | Baris %d | Total sementara %d | %.2f detik",
                                  report.batch_count, len(rows), report.source, monotonic() - start)
-                    if totals is not None:
-                        totals.add(rows)
-                        monitoring.progress(report.source, report.batch_count, totals)
+                    totals.add(rows)
+                    monitoring.progress(report.source, report.batch_count, totals)
                     start = monotonic()
                 else:
-                    if totals is not None and not report.source:
+                    finalizing = True
+                    if not report.source:
                         monitoring.progress(0, 0, totals)
-                    step = "Total staging PostgreSQL"
-                    monitoring.record_staging(cursor, target)
-                    step = "COUNT PostgreSQL"
-                    report.finish(cursor, target)
+                    step = "COUNT dan SUM PostgreSQL"
+                    report.finish(cursor, target, totals)
                 if report.passed:
                     step = "Attach dan verifikasi induk"
                     backup = publish(cursor, stage, position, report.source, replace=replace, base=base)
@@ -111,4 +110,6 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
         rollback(connection, report)
         if retry_reason:
             raise Retryable(f"{step}: {retry_reason}, rollback berhasil")
+    if finalizing:
+        logging.info("Finalisasi sampai %s %.3f detik", report.transaction, monotonic() - start)
     return report

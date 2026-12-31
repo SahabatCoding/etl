@@ -119,6 +119,7 @@ def _execute(limit=None):
                 monitor.outcome = "SKIP"
             return 0 if check.status == "SKIP" else 1
         if not report.passed:
+            monitor.failure_reason = report.error
             logging.error("FAILED | Validasi gagal | %s", report.transaction)
             return 1
         if dry_run and report.transaction == "ROLLED BACK":
@@ -135,7 +136,11 @@ def _execute(limit=None):
         logging.error("UNKNOWN | Periksa data tanggal %s sebelum menarik ulang. Tidak ada retry otomatis.",
                       position)
         return 2
-    except (ConfigError, ColumnMismatch, ValidationError) as error:
+    except ValidationError as error:
+        if monitoring.active.get() is not None:
+            monitoring.active.get().failure_reason = str(error)
+        logging.error("FAILED | %s", error)
+    except (ConfigError, ColumnMismatch) as error:
         logging.error("FAILED | %s", error)
     except KeyboardInterrupt:
         logging.warning("FAILED | Dihentikan saat %s", step)
@@ -170,7 +175,7 @@ def main(limit=None):
             status = ("UNKNOWN" if result == 2 else
                       getattr(monitor, "outcome", "SUCCESS") if result == 0 else "FAILED")
             monitor.update(status=status, message={
-                "FAILED": "Proses gagal atau dihentikan. Periksa log aman.",
+                "FAILED": getattr(monitor, "failure_reason", None) or "Proses gagal atau dihentikan. Periksa log aman.",
                 "UNKNOWN": "Periksa data tujuan dan checkpoint sebelum mengulang."
             }.get(status))
             monitor.close()

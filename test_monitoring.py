@@ -13,15 +13,16 @@ from monitoring import Monitor, SourceTotals
 class MonitoringTests(unittest.TestCase):
     def test_staging_single_query(self):
         cursor = Mock()
-        cursor.fetchone.return_value = (3, Decimal("2.15"), 0, None)
+        cursor.fetchone.return_value = (3, Decimal("2.15"), 0, None, 0, 3, 3)
         monitor = Mock()
         token = monitoring.active.set(monitor)
         self.addCleanup(monitoring.active.reset, token)
-        monitoring.record_staging(cursor, sql.Identifier("test", "stage"))
+        monitoring.record_staging(cursor, sql.Identifier("test", "stage"), date(2026, 1, 1))
         cursor.execute.assert_called_once()
         query = cursor.execute.call_args.args[0].as_string()
         self.assertIn('FROM "test"."stage"', query)
-        self.assertNotIn("WHERE", query.upper())
+        self.assertIn("IS DISTINCT FROM", query)
+        self.assertIn('COUNT(DISTINCT "idGadai")', query)
         self.assertEqual(query.count("SUM("), 3)
         monitor.update.assert_called_once_with(staging=(3, Decimal("2.15"), 0, None))
 

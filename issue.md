@@ -1,30 +1,27 @@
-# V2 Tahap 6B — Catat jumlah baris dan total nominal staging di etl_monitoring
+# V2 Tahap 6C — Validasi total sumber dan staging sebelum attach partition
 
-Tahap 6A (#19) sudah mencatat total dari MySQL. Setelah seluruh batch selesai masuk, hitung total dari tabel staging PostgreSQL dan simpan di baris monitoring yang sama. Total sumber tetap utuh.
+Percepat finalisasi Outstanding dengan memakai total sumber dari #19 dan total staging dari #20. Hindari membaca ulang seluruh staging ke Python untuk menghitung SHA-256 di akhir penarikan. Pertahankan SHA-256 untuk checkpoint dan resume.
 
-## Kolom baru
+## Pemeriksaan sebelum attach atau replace
 
-| Kolom di etl_monitoring | Tipe | Perhitungan di staging |
-| --- | --- | --- |
-| `staging_count` | BIGINT | Jumlah seluruh baris dengan `COUNT(*)` |
-| `staging_sum_pokok_awal` | NUMERIC | Jumlah `pokokAwal` |
-| `staging_sum_saldo_pokok` | NUMERIC | Jumlah `saldoPokok` |
-| `staging_sum_saldo_bunga` | NUMERIC | Jumlah `saldoBunga` |
+- [ ] Gunakan hasil dari penarikan, tanggal dan percobaan yang sama. Hentikan proses jika hasil belum tersedia. Jangan memakai total lama setelah retry.
+- [ ] Pastikan `source_count` dan `staging_count` sama dan lebih dari nol.
+- [ ] Bandingkan ketiga pasangan SUM untuk `pokokAwal`, `saldoPokok` dan `saldoBunga` dengan `Decimal`. Jika perhitungan sudah selesai dan seluruh nilai suatu kolom kosong, dua hasil `NULL` dianggap cocok. `NULL` berbeda dari nol.
+- [ ] Pastikan semua baris staging memiliki `as_of_date` sesuai tanggal penarikan dan `idGadai` terisi serta unik untuk tanggal tersebut.
 
-## Pekerjaan
+## Hasil proses
 
-- [ ] Tambahkan empat kolom pada tabel baru dan lama. Pertahankan riwayat dan biarkan nilai yang belum dihitung tetap `NULL`. Pastikan migrasi aman dijalankan ulang.
-- [ ] Setelah batch terakhir dan sebelum validasi akhir serta attach, jalankan satu query untuk menghitung `COUNT(*)` dan ketiga `SUM` atas seluruh staging penarikan tersebut.
-- [ ] Gunakan koneksi ETL untuk membaca staging agar data yang belum di-commit saat dry run ikut terhitung. Kirim hanya empat hasil agregasi ke Python untuk pencatatan ini.
-- [ ] Gunakan koneksi monitoring terpisah untuk memperbarui baris berdasarkan ID penarikan. Saat retry, kosongkan hasil staging percobaan sebelumnya. Saat resume, hitung seluruh staging termasuk batch yang sudah tersimpan.
+- [ ] Jika semua pemeriksaan lolos, lakukan attach atau replace sesuai konfigurasi. Verifikasi partisi dan commit dalam satu transaksi. Catat `SUCCESS` setelah commit terkonfirmasi.
+- [ ] Jika validasi gagal, hentikan proses tanpa retry otomatis. Catat `FAILED` dan alasan yang jelas tanpa data nasabah. Partisi aktif harus tetap utuh. Pertahankan penanganan `UNKNOWN` jika hasil commit tidak pasti.
+- [ ] Jalankan pemeriksaan yang sama saat dry run. Pastikan rollback tetap berjalan dan riwayat monitoring tersimpan tanpa meninggalkan data, staging atau checkpoint baru.
 
-## Kriteria lulus
+## Pengujian
 
-- [ ] Uji beberapa batch dengan batch terakhir tidak penuh. Cocokkan keempat hasil dengan data uji dan pastikan kolom sumber dari #19 tetap sama.
-- [ ] Uji nominal desimal, nol dan `NULL`. Semua baris masuk hitungan. `SUM` mengabaikan nilai kosong dan menghasilkan `NULL` jika tidak ada nominal yang terisi.
-- [ ] Uji gangguan di tengah proses, retry dan resume. Pastikan total parsial tidak tercatat sebagai hasil akhir dan tidak ada perhitungan ganda.
-- [ ] Uji dry run. Pastikan hasil monitoring tetap tersimpan setelah rollback tanpa meninggalkan data, staging atau checkpoint baru.
+- [ ] Uji data cocok, sumber kosong, hasil belum tersedia, selisih jumlah baris, selisih tiap nominal, desimal, nol, `NULL`, tanggal salah dan ID kosong atau ganda.
+- [ ] Uji attach baru, replace berhasil dan replace gagal. Periksa dari koneksi kedua bahwa partisi lama tetap utuh saat gagal.
+- [ ] Uji retry dan resume. Pastikan pemeriksaan SHA-256 untuk melanjutkan batch masih berfungsi dan finalisasi normal tidak membaca ulang seluruh staging ke Python.
+- [ ] Catat durasi agregasi, validasi, attach dan total finalisasi dari batch terakhir sampai commit. Bandingkan dengan acuan 4 menit 40 detik untuk 345.725 baris pada beban sebanding. Target di bawah 1 menit perlu dibuktikan lewat pengukuran.
 
-## Batas tahap
+## Batas validasi
 
-Pertahankan validasi SHA-256 dan mekanisme attach yang berjalan sekarang. Perbandingan total sumber dengan staging sebagai syarat attach masuk Tahap 6C.
+COUNT dan SUM memeriksa jumlah baris dan total nominal. Perubahan nama atau saldo yang tertukar antar-ID bisa tetap lolos jika totalnya sama. Jelaskan keterbatasan ini di README.

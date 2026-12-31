@@ -115,3 +115,19 @@ Tanggal posisi 2026-12-26. Beban awal MySQL teramati 4 thread aktif dan sekitar 
 | 5C.3 | 346.627 | 7 | 796,449 | 435,2 | 424,7 |
 
 Semua uji mencatat selisih nol, tanpa duplikasi atau tanggal salah, attach terverifikasi dalam transaksi dan rollback berhasil. Koneksi kedua memastikan jumlah baris tetap nol, partisi dan staging uji tidak tersisa serta checkpoint tidak berubah. Monitoring mencatat SUCCESS, dry_run=true dan nol retry untuk ketiga uji. Commit permanen 5C.4 menunggu instruksi pengguna.
+
+## V2 Tahap 6C — Validasi dan finalisasi
+
+Pengukuran di PostgreSQL development memakai tabel terpisah, 345.725 baris sintetis, 79 kolom dan 7 batch. ID berurutan, tanggal dan produk tetap, tiga nominal tetap dan kolom lain kosong. Waktu dihitung setelah batch terakhir hingga commit terkonfirmasi. Setiap versi diukur sekali. Koneksi kedua memeriksa jumlah baris melalui induk.
+
+| Pengukuran | Detik |
+|---|---:|
+| Finalisasi 6B dengan pembacaan ulang SHA-256 (checkpoint dan monitoring dari 75cc903) | 45,356 |
+| Agregasi staging dan monitoring 6C | 0,464 |
+| Perbandingan hasil 6C | 0,000306 |
+| Attach dan verifikasi 6C | 0,180 |
+| Total finalisasi 6C termasuk kunci, pembersihan checkpoint dan commit | 0,656 |
+
+Target di bawah satu menit tercapai pada uji lokal. Acuan produksi sebelumnya sekitar 280 detik. Beban jaringan, server dan isi baris produksi berbeda sehingga durasi produksi 6C masih perlu diukur dari log penarikan berikutnya. Pengujian ini tidak mengakses MySQL produksi.
+
+Uji integrasi development untuk COPY, staging dan checkpoint lulus. Selisih saldo yang sengaja dibuat menggagalkan dry run dan replace sebelum attach. Koneksi kedua memastikan partisi lama tetap utuh. Uji resume menolak perubahan pada bagian sumber yang sudah disimpan. Uji jalur normal memastikan fungsi pembacaan ulang staging untuk SHA-256 tidak dipanggil.

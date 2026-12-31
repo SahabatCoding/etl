@@ -1,9 +1,11 @@
 """Checkpoint dan staging per batch. Kunci sesi dipegang oleh pemanggil."""
 import hashlib
 import json
+import logging
 import re
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from time import monotonic
 from uuid import uuid4
 
 import psycopg
@@ -94,16 +96,14 @@ def staging_digest(conn, stage, columns, day):
     return count, last, digest.hexdigest()
 
 
-def finish_commit(conn):
+def finish_commit(conn, day):
     # CommitUnknown menghentikan retry sampai tujuan diperiksa.
-    commit(conn, Validation(None))
+    commit(conn, Validation(day))
 
 
 def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_resume=False,
                 reset=False):
     """rows adalah iterator batch dari satu SELECT terurut dan konsisten."""
-    import logging
-
     names = [c[0] for c in columns]
     idx = names.index("idGadai")
     totals = monitoring.SourceTotals(names)
@@ -151,8 +151,9 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
                 stage = create_staging(cur, day, columns, base)
             if stage is None:
                 raise ValidationError("Staging tidak tersedia")
-        finish_commit(conn)
+        finish_commit(conn, day)
         monitoring.progress(total, batch, totals)
+        start = monotonic()
         statement = sql.SQL("COPY {} ({}) FROM STDIN").format(
             qualified(stage), sql.SQL(",").join(map(sql.Identifier, names)))
         for group in rows:
@@ -172,18 +173,24 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
                         stream.write_row(row)
                 save_checkpoint(cur, day, base, stage, batch, last, total, digest.hexdigest(),
                                 "prefix-sha256-v1", "RUNNING")
-            finish_commit(conn)
+            finish_commit(conn, day)
             monitoring.progress(total, batch, totals)
             logging.info("Checkpoint %s | Batch %d | Total %d", day, batch, total)
+            start = monotonic()
         with conn.cursor() as cur:
-            monitoring.record_staging(cur, qualified(stage))
-            actual = staging_digest(conn, stage, columns, day)
-            if not total or actual != (total, last, digest.hexdigest()):
-                raise ValidationError("Validasi akhir staging gagal")
+            target = qualified(stage)
+            # Cegah perubahan staging di antara agregasi dan attach.
+            cur.execute(sql.SQL("LOCK TABLE {} IN SHARE MODE").format(target))
+            report = Validation(day, batch_count=batch, source=total)
+            report.finish(cur, target, totals)
+            report.log()
+            if not report.passed:
+                raise ValidationError(report.error)
             publish(cur, stage, day, total, replace=replace, base=base)
             cur.execute(sql.SQL("DELETE FROM {} WHERE position=%s")
                         .format(qualified(checkpoint_table(base))), (day,))
-        finish_commit(conn)
+        finish_commit(conn, day)
+        logging.info("Finalisasi sampai COMMITTED %.3f detik", monotonic() - start)
         return total
     except BaseException as error:
         if not isinstance(error, CommitUnknown):

@@ -314,7 +314,20 @@ Setiap batch memperbarui satu baris per penarikan. `source_count` menghitung sem
 
 Setelah batch terakhir, PostgreSQL menghitung jumlah baris dan tiga total nominal dari seluruh staging dalam satu query. Saat resume, batch sebelumnya ikut dihitung. Saat retry, empat nilai staging dikosongkan sampai semua batch selesai lagi. Nilai nol berbeda dari `NULL`. Contohnya, jika seluruh saldo bunga kosong, hasil penjumlahannya tetap `NULL`.
 
-Saat dry run, riwayat tetap tersimpan setelah rollback. Periksa juga status penarikan karena total staging dicatat sebelum validasi akhir dan attach. Validasi SHA-256 tetap berjalan pada jalur commit.
+Saat dry run, riwayat tetap tersimpan setelah rollback. Periksa juga status penarikan karena total staging dicatat sebelum validasi akhir dan attach. SHA-256 tetap digunakan untuk checkpoint dan pemeriksaan saat resume.
+
+### V2 Tahap 6C — Validasi sebelum attach
+
+Setelah batch terakhir, ETL membandingkan total sumber dari percobaan aktif dengan hasil satu query staging pada koneksi ETL. Riwayat monitoring tidak dibaca ulang sehingga total dari percobaan lama tidak ikut dibandingkan. PostgreSQL juga menghitung tanggal yang salah, jumlah ID terisi dan jumlah ID unik. Pada jalur checkpoint, ETL mengunci staging selama validasi hingga transaksi selesai.
+
+- Jumlah baris harus sama dan lebih dari nol. Semua tanggal harus sesuai dan setiap `idGadai` harus terisi serta unik.
+- Total `pokokAwal`, `saldoPokok` dan `saldoBunga` harus sama persis dalam bentuk desimal. Dua hasil SUM yang sama-sama `NULL` cocok jika agregasi selesai. Nilai `NULL` berbeda dari nol.
+- Jika hasil hilang atau berbeda, ETL mencatat `FAILED` tanpa retry otomatis. Partisi aktif tetap utuh. Jika lolos, attach atau replace dan verifikasi dilakukan dalam satu transaksi. Dry run membatalkan transaksi setelah pengujian. Jika hasil commit tidak pasti, periksa tujuan sebelum mengulang.
+- Log memisahkan agregasi beserta pencatatan monitoring, perbandingan hasil, attach beserta verifikasi dan total finalisasi sejak batch terakhir. Total finalisasi berbeda dari durasi penarikan penuh.
+
+**Batas pemeriksaan.** COUNT dan SUM tidak membandingkan semua kolom per baris. Perubahan nama atau saldo yang tertukar antar-ID bisa lolos jika totalnya sama. Finalisasi normal tidak lagi mengirim semua baris staging ke Python untuk SHA-256.
+
+Periksa riwayat dengan query berikut.
 
 ```sql
 SELECT id, as_of_date, dry_run, status, total_batch, source_count, staging_count,

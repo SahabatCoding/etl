@@ -107,6 +107,14 @@ class RetryTests(unittest.TestCase):
             self.assertNotIn("secret", str(logs.output))
         self.wait.assert_not_called()
 
+    def test_validation_failure_recorded_without_retry(self):
+        with patch("main.run_once", side_effect=main.ValidationError("SUM saldoPokok berbeda")) as run, \
+                patch("monitoring.Monitor") as monitor, self.assertLogs(level="ERROR"):
+            self.assertEqual(main.main(), 1)
+        run.assert_called_once()
+        self.wait.assert_not_called()
+        monitor.return_value.update.assert_called_once_with(status="FAILED", message="SUM saldoPokok berbeda")
+
     def test_unknown_commit(self):
         self.connect.return_value = self.db()
         self.source.return_value.__exit__.side_effect = ConnectionResetError()

@@ -47,7 +47,8 @@ class StagingTests(unittest.TestCase):
         conn = MagicMock(autocommit=False)
         with patch("load.create_staging", return_value="stg_test"), patch("load.publish") as attach:
             with self.assertLogs(level="ERROR"):
-                report = copy_batches(conn, [("as_of_date",)], [[(None,)]], self.day, dry_run=False)
+                report = copy_batches(conn, [(n,) for n in ("as_of_date", "pokokAwal", "saldoPokok", "saldoBunga")],
+                                      [[(None, None, None, None)]], self.day, dry_run=False)
             self.assertFalse(report.passed)
             attach.assert_not_called()
             conn.rollback.assert_called_once()

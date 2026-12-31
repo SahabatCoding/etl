@@ -1,6 +1,9 @@
 """Validasi dengan batch sintetis tanpa koneksi database."""
 import unittest
 from datetime import date
+from decimal import Decimal
+
+from validate import Validation
 from unittest.mock import MagicMock, patch
 
 import psycopg
@@ -11,15 +14,15 @@ from load import copy_batches
 class ValidationTests(unittest.TestCase):
     def setUp(self):
         self.position = date(2026, 12, 27)
-        self.names = ["as_of_date", "idGadai"]
-        self.rows = [(self.position, 1), (self.position, 2)]
+        self.names = ["as_of_date", "idGadai", "pokokAwal", "saldoPokok", "saldoBunga"]
+        self.rows = [(self.position, i, None, None, None) for i in (1, 2)]
         self.conn = MagicMock(autocommit=False)
         self.enterContext(patch("load.create_staging", return_value="stg_test"))
         self.enterContext(patch("load.publish", return_value=None))
         self.cursor = self.conn.cursor.return_value.__enter__.return_value
 
     def run_copy(self, batches, count):
-        self.cursor.fetchone.return_value = (count,)
+        self.cursor.fetchone.return_value = (count, None, None, None, 0, count, count)
         with self.assertLogs(level="INFO") as logs:
             result = copy_batches(self.conn, [(n,) for n in self.names], batches, self.position)
         self.logs = " ".join(logs.output)
@@ -33,7 +36,7 @@ class ValidationTests(unittest.TestCase):
             self.conn.rollback.assert_not_called()
             query = query.as_string()
             self.assertIn("COUNT(*)", query)
-            self.assertIn("WHERE as_of_date = %s", query)
+            self.assertIn("WHERE as_of_date IS DISTINCT FROM %s", query)
             self.assertEqual(params, (self.position,))
         self.cursor.execute.side_effect = check_query
         result = self.run_copy([self.rows], 2)
@@ -101,3 +104,28 @@ class ValidationTests(unittest.TestCase):
         self.assertIn("N/A (2 terbaca)", self.logs)
         self.assertNotIn("secret-row", self.logs)
         self.cursor.execute.assert_not_called()
+
+    def test_aggregate_validation(self):
+        source = (2, Decimal("0.00"), Decimal("0.10"), None)
+        good = (*source, 0, 2, 2)
+        for i, value, message in [
+                (0, 3, "Jumlah"), (1, None, "pokokAwal"),
+                (1, Decimal("1"), "pokokAwal"), (2, Decimal("0.11"), "saldoPokok"),
+                (3, Decimal("0"), "saldoBunga"), (4, 1, "Tanggal"),
+                (5, 1, "kosong"), (6, 1, "Duplikasi")]:
+            with self.subTest(i=i, value=value):
+                report = Validation(self.position, source=2)
+                row = list(good)
+                row[i] = value
+                report.compare(source, row)
+                self.assertFalse(report.passed)
+                self.assertIn(message, report.error)
+        for left, right in [(None, good), (source, None), (source, good[:4]),
+                            ((None, None, None, None), good)]:
+            report = Validation(self.position, source=2)
+            report.compare(left, right)
+            self.assertFalse(report.passed)
+            self.assertIn("tidak tersedia", report.error)
+        report = Validation(self.position, source=2)
+        report.compare(source, good)
+        self.assertTrue(report.passed)

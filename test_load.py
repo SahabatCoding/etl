@@ -17,7 +17,7 @@ class LoadTests(unittest.TestCase):
         self.stream = self.cursor.copy.return_value.__enter__.return_value
         self.position = date(2026, 12, 27)
         self.rows = [(None,) * 78 + (self.position,)] * 3
-        self.cursor.fetchone.return_value = (3,)
+        self.cursor.fetchone.return_value = (3, None, None, None, 0, 3, 3)
 
     def check_cleanup(self):
         self.conn.commit.assert_not_called()
@@ -42,7 +42,7 @@ class LoadTests(unittest.TestCase):
         self.check_cleanup()
 
     def test_empty(self):
-        self.cursor.fetchone.return_value = (0,)
+        self.cursor.fetchone.return_value = (0, None, None, None, 0, 0, 0)
         with self.assertLogs(level="ERROR"):
             report = load.copy_batches(self.conn, self.columns, [], self.position)
         self.assertFalse(report.passed)
@@ -74,7 +74,7 @@ class LoadTests(unittest.TestCase):
         self.conn.rollback.assert_not_called()
 
     def test_count_mismatch_in_commit_mode(self):
-        self.cursor.fetchone.return_value = (2,)
+        self.cursor.fetchone.return_value = (2, None, None, None, 0, 2, 2)
         with self.assertLogs(level="ERROR"):
             report = load.copy_batches(self.conn, self.columns, [self.rows], self.position, dry_run=False)
         self.assertFalse(report.passed)

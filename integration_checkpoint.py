@@ -2,6 +2,7 @@
 from datetime import date
 from decimal import Decimal
 from uuid import uuid4
+from unittest.mock import patch
 
 import psycopg
 from psycopg import sql
@@ -11,7 +12,7 @@ import monitoring
 from load import copy_batches
 from checkpoint import checkpoint_table, run_batches, RestartSource
 from config import database_env, read_config
-from create_table import SCHEMA, create_statement, load_columns
+from create_table import ValidationError, SCHEMA, create_statement, load_columns
 from date_control import locked_date
 from partition import qualified
 from retry import Retryable
@@ -102,7 +103,8 @@ def run():
                 pass
             else:
                 raise AssertionError("Perubahan sumber harus terdeteksi")
-            assert attempt(changed, allow_resume=True, reset=True) == 4
+            with patch("checkpoint.staging_digest", side_effect=AssertionError("Pembacaan ulang")):
+                assert attempt(changed, allow_resume=True, reset=True) == 4
             expected = (4, 10, Decimal("1.50"), 0, 4, 4)
             assert totals() == expected
             assert staging() == expected[:4]
@@ -124,6 +126,25 @@ def run():
                                       .format(qualified(base))).fetchall()
             assert result == [(1,), (2,), (3,), (4,)]
             print("PASS checkpoint, perubahan sumber, restart dan resume")
+            original = monitoring.record_staging
+
+            def change_balance(cur, target, position):
+                cur.execute(sql.SQL('UPDATE {} SET "saldoPokok" = "saldoPokok" + 1').format(target))
+                return original(cur, target, position)
+
+            with patch("monitoring.record_staging", side_effect=change_balance):
+                with locked_date(day, True, base) as (conn, check):
+                    report = copy_batches(conn, columns, [[row(5)]], day, replace=True, base=base)
+                    assert not report.passed and "saldoPokok" in report.error
+                try:
+                    attempt([[row(5)]])
+                except ValidationError as error:
+                    assert "saldoPokok" in str(error)
+                else:
+                    raise AssertionError("Selisih nominal harus menolak replace")
+            assert observer.execute(sql.SQL('SELECT "idGadai" FROM {} ORDER BY 1')
+                                    .format(qualified(base))).fetchall() == result
+            print("PASS selisih saldo ditolak sebelum replace, partisi lama utuh")
         finally:
             monitoring.active.reset(token)
             monitor.close()

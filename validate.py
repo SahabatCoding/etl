@@ -2,8 +2,10 @@
 import logging
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
+from time import monotonic
 
-from psycopg import sql
+import monitoring
 
 
 @dataclass
@@ -25,21 +27,48 @@ class Validation:
         if self.wrong_dates:
             self.error = "Tanggal posisi tidak sesuai"
 
-    def finish(self, cursor, target):
-        # UNIQUE dari Tahap 4 sudah menolak duplikat di dalam dan antarbatch.
+    def finish(self, cursor, target, totals):
+        start = monotonic()
+        row = monitoring.record_staging(cursor, target, self.position)
+        aggregated = monotonic()
+        try:
+            self.compare(totals.snapshot(), row)
+        finally:
+            logging.info("Agregasi dan monitoring %.3f detik | Validasi %.6f detik",
+                         aggregated - start, monotonic() - aggregated)
+
+    def compare(self, source, row):
         self.complete = True
-        self.duplicate = False
-        query = sql.SQL("SELECT COUNT(*) FROM {} WHERE as_of_date = %s").format(target)
-        cursor.execute(query, (self.position,))
-        row = cursor.fetchone()
-        if not row or type(row[0]) is not int or row[0] < 0:
-            self.error = "Hasil COUNT PostgreSQL tidak valid"
+        if (not source or len(source) != 4 or type(source[0]) is not int
+                or source[0] != self.source):
+            self.error = "Total sumber tidak tersedia atau tidak sesuai"
+            return
+        if (not row or len(row) != 7 or any(type(row[i]) is not int or row[i] < 0
+                                           for i in (0, 4, 5, 6))):
+            self.error = "Hasil agregasi staging tidak tersedia atau tidak valid"
             return
         self.destination = row[0]
+        self.wrong_dates, ids, unique = row[4:]
+        self.duplicate = ids != unique
         if not self.source:
             self.error = "Sumber kosong"
         elif self.difference:
             self.error = "Jumlah sumber dan tujuan berbeda"
+        elif self.wrong_dates:
+            self.error = "Tanggal staging tidak sesuai"
+        elif ids != self.destination:
+            self.error = "idGadai kosong"
+        elif self.duplicate:
+            self.error = "Duplikasi idGadai"
+        else:
+            for i, name in enumerate(("pokokAwal", "saldoPokok", "saldoBunga"), 1):
+                left, right = source[i], row[i]
+                if left is None and right is None:
+                    continue
+                if (not isinstance(left, Decimal) or not isinstance(right, Decimal)
+                        or not left.is_finite() or not right.is_finite() or left != right):
+                    self.error = f"SUM {name} berbeda atau tidak valid"
+                    break
 
     @property
     def difference(self):
