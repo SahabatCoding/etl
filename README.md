@@ -1,4 +1,4 @@
-# ETL Outstanding V2 - Tahap 4B.1
+# ETL Outstanding V2
 
 Program Python ini menyalin satu snapshot pinjaman per tanggal dari MySQL ke PostgreSQL `datamart_dev`, tabel `bronze_promas."Outstanding"`. Kunci uniknya adalah pasangan `as_of_date` dan `idGadai`. Program mengunci pasangan tabel dan tanggal selama transaksi. Proses kedua untuk tanggal yang sama berhenti sebelum membuka MySQL. Pemeriksaan mandiri date_control.py melepas kunci saat selesai.
 
@@ -20,6 +20,7 @@ Isi host, port, database, pengguna dan password kedua koneksi di `.env`. Gunakan
 
 | Variabel | Fungsi |
 |---|---|
+| DB_ENV | Memilih koneksi PostgreSQL untuk persiapan tabel. Gunakan `development` untuk `POSTGRES_DEV_*` atau `production` untuk `POSTGRES_PROD_*`. |
 | APP_ENV | `development` memakai AS_OF_DATE. `production` menghitung kemarin menurut TIMEZONE. Mode ini tidak mengganti server database. |
 | AS_OF_DATE | Tanggal manual yang valid, misalnya `2026-12-27`. |
 | TIMEZONE | Contoh `Asia/Jakarta`. |
@@ -31,7 +32,97 @@ Isi host, port, database, pengguna dan password kedua koneksi di `.env`. Gunakan
 | MAX_RETRIES | Jumlah pengulangan setelah percobaan awal. Default `3`. Nilai `0` mematikan retry. |
 | RETRY_DELAY | Jeda awal dalam detik, bilangan bulat positif. Default `30`. |
 
+## Pindah laptop Windows atau menyiapkan PostgreSQL lokal
+
+Kalau `Outstanding` sudah ada tetapi `etl_monitoring` atau `cp_Outstanding` belum ada, ikuti langkah yang sama. Perintah di langkah 3 membuat tabel yang kurang tanpa menarik data pinjaman. Riwayat dan checkpoint dari laptop lama tidak ikut pindah.
+
+### 1. Siapkan laptop dan database
+
+Clone repo di laptop baru, buka PowerShell di folder proyek dan ikuti bagian **Instalasi**. Buat ulang `.venv` dan isi `.env` dari template. Git tidak membawa `.env`, `.venv` atau folder `metadata`.
+
+Pastikan PostgreSQL lokal berjalan. Jika database belum ada, jalankan perintah berikut **sekali** di DBeaver pada koneksi PostgreSQL lokal, dengan auto-commit aktif.
+
+```sql
+CREATE DATABASE datamart_dev;
+```
+
+Buka koneksi ke `datamart_dev` memakai akun lokal yang akan dipakai ETL. Jalankan perintah berikut jika schema belum ada.
+
+```sql
+CREATE SCHEMA IF NOT EXISTS bronze_promas;
+```
+
+### 2. Arahkan ETL ke laptop baru
+
+Sesuaikan bagian berikut di `.env`. Ganti `postgres` dengan nama akun lokal jika berbeda. Isi password sesuai server lokal. Biarkan kosong hanya jika koneksi tanpa password diizinkan.
+
+```dotenv
+DB_ENV=development
+APP_ENV=development
+POSTGRES_DEV_HOST=127.0.0.1
+POSTGRES_DEV_PORT=5432
+POSTGRES_DEV_DATABASE=datamart_dev
+POSTGRES_DEV_SCHEMA=bronze_promas
+POSTGRES_DEV_USER=postgres
+POSTGRES_DEV_PASSWORD=
+DRY_RUN=true
+REPLACE_PARTITION=false
+```
+
+Buka PowerShell baru di folder proyek. Periksa koneksi dan tabel yang sudah ada.
+
+```powershell
+.\.venv\Scripts\python.exe check_postgres.py
+```
+
+Pastikan hasilnya menunjukkan `development`, `datamart_dev`, `bronze_promas`, `USAGE=True` dan `CREATE=True`. Pesan `Tabel terdeteksi: belum ada` wajar untuk database baru.
+
+Jika `metadata/column_mapping.json` belum ada atau query berubah, isi konfigurasi `MYSQL_*` di `.env` dengan akun baca saja. Jalankan kedua perintah berikut satu per satu. Berhenti jika muncul kesalahan. Langkah ini membaca struktur sumber dan membuat pemetaan 79 kolom. Jika pemetaan yang sesuai sudah tersedia, langsung ke langkah 3.
+
+```powershell
+.\.venv\Scripts\python.exe inspect_schema.py
+.\.venv\Scripts\python.exe mapping.py
+```
+
+### 3. Periksa dan buat tiga tabel lokal
+
+Simpan `DB_ENV=development` di `.env`. Jalankan perintah ini dari folder proyek untuk memeriksa tabel tanpa mengubah database.
+
+```powershell
+.\.venv\Scripts\python.exe prepare_tables.py
+```
+
+Baca baris pertama. Pastikan profilnya `development`, host lokal, port sesuai, database `datamart_dev` dan schema `bronze_promas`. Jika berbeda, berhenti. Periksa `.env` dan buka terminal baru karena nilai yang pernah diatur lewat `$env:DB_ENV` di PowerShell mengalahkan isi file.
+
+Jika muncul `FAILED | Belum tersedia` beserta nama tabel, jalankan perintah berikut untuk membuat tabel yang kurang. Jika muncul kesalahan koneksi, hak akses atau struktur, periksa penyebabnya terlebih dahulu.
+
+```powershell
+.\.venv\Scripts\python.exe prepare_tables.py --apply
+```
+
+Di development, perintah ini langsung berjalan tanpa konfirmasi. Perubahan struktur tetap tersimpan meskipun `DRY_RUN=true`. Tunggu pesan `SUCCESS | Verifikasi koneksi kedua selesai`.
+
+### 4. Verifikasi dari koneksi baru
+
+```powershell
+.\.venv\Scripts\python.exe check_postgres.py
+```
+
+Ketiga nama berikut harus terdeteksi. Di DBeaver, refresh daftar tabel pada schema `bronze_promas`.
+
+| Tabel | Fungsi |
+|---|---|
+| `Outstanding` | Tabel induk untuk partisi harian. |
+| `etl_monitoring` | Riwayat penarikan dan total sumber serta staging. |
+| `cp_Outstanding` | Progres batch untuk melanjutkan penarikan yang terputus. Wajar jika kosong setelah penarikan sukses. |
+
+Perintah langkah 3 boleh dijalankan ulang. Tabel yang sudah cocok dipertahankan. Tabel monitoring standar versi lama dapat menerima kolom tambahan. Jika struktur tidak cocok, transaksi dibatalkan. Jangan hapus tabel lama. Jika `Outstanding` masih tabel biasa V1, lihat bagian migrasi di bawah.
+
+Sampai di sini persiapan tabel selesai. Tidak perlu menjalankan `main.py` atau Task Scheduler untuk membuat tabel. Jadwal Windows dari laptop lama perlu disiapkan terpisah. Hindari mengaktifkan dua jadwal untuk tujuan produksi yang sama.
+
 ## Persiapan sebelum penarikan pertama
+
+Jika sudah menyelesaikan panduan pindah laptop, cukup isi `AS_OF_DATE` untuk mode development dan jalankan `date_control.py` sebelum uji pertama. Pada alur manual berikut, `create_table.py` hanya menyiapkan induk `Outstanding`. Untuk menyiapkan ketiga tabel lokal sekaligus, gunakan langkah 3 di atas.
 
 Pastikan database dan schema sudah tersedia. Jalankan berurutan dan hentikan jika ada langkah gagal.
 
@@ -281,18 +372,19 @@ Perintah memeriksa nama database, schema, hak USAGE dan CREATE, serta keberadaan
 
 Gunakan prepare_tables.py dari folder proyek. Perintah ini hanya menyiapkan struktur. Tidak perlu menjalankan main.py atau membuka MySQL. File metadata/column_mapping.json hasil Tahap 3 harus tersedia. Pastikan profil PostgreSQL development dan produksi dari Tahap 5A sudah diisi dengan benar.
 
-1. Buka PowerShell baru di folder proyek khusus untuk persiapan produksi. Pengaturan berikut hanya berlaku di sesi ini dan tidak mengubah file .env. Perintah tanpa opsi hanya memeriksa tabel. Jika muncul "Belum tersedia", lihat daftar tabel yang belum ada.
+1. Pastikan database dan schema produksi sudah ada. Isi `POSTGRES_PROD_*` dan pastikan `POSTGRES_DEV_HOST` benar agar program dapat membedakan kedua server. Pilih `DB_ENV=production` di `.env`, simpan, lalu buka PowerShell baru di folder proyek. Jalankan pemeriksaan tanpa konfirmasi dan tanpa perubahan.
 
 ~~~powershell
-$env:DB_ENV = 'production'
 .\.venv\Scripts\python.exe prepare_tables.py
 ~~~
 
-2. Jika tujuan benar dan tabel memang perlu dibuat, jalankan perintah berikut satu kali di sesi yang sama.
+2. Cocokkan `DB_ENV`, host, port, database dan schema dengan tujuan produksi. Jika muncul `Belum tersedia` dan tujuan sudah benar, jalankan perintah berikut. Perintah yang sama juga dapat memperbarui tabel monitoring standar versi lama.
 
 ~~~powershell
 .\.venv\Scripts\python.exe prepare_tables.py --apply
 ~~~
+
+   Program menampilkan tujuan lagi. Ketik persis `PRODUCTION` lalu tekan Enter hanya jika semua detail sesuai. Tekan Enter tanpa mengetik untuk batal. Salah ketik juga membatalkan proses sebelum koneksi dibuka. Konfirmasi ini khusus `prepare_tables.py --apply` di produksi. Perintah ini tidak menarik data MySQL dan tidak mengubah jadwal Windows.
 
 3. Periksa log. Program mencocokkan alamat koneksi dan port dengan konfigurasi produksi, menolak alamat development, lalu memeriksa database, akun, schema, hak USAGE dan CREATE. Pemeriksaan alamat memakai tujuan koneksi klien karena alamat internal server bisa berbeda.
 4. Ketiga tabel diperiksa dalam satu transaksi. Jika ada struktur yang salah, proses berhenti dan perubahan dalam transaksi dibatalkan. Tabel yang sudah cocok dipertahankan beserta isinya. Jika ada perbedaan, periksa nama tabel dan kolom di pesan kesalahan sebelum melanjutkan. Jangan menghapus tabel lama.
@@ -338,7 +430,7 @@ FROM bronze_promas.etl_monitoring
 ORDER BY id DESC LIMIT 5;
 ```
 
-Tutup sesi persiapan produksi setelah selesai. Untuk uji sintetis gunakan profil development di sesi PowerShell terpisah. Skrip menolak profil produksi dan membatalkan transaksi uji di akhir.
+Setelah selesai, kembalikan `DB_ENV` di `.env` ke profil yang ingin dipakai berikutnya. Tutup sesi persiapan produksi. Untuk uji sintetis gunakan profil development di sesi PowerShell terpisah. Skrip menolak profil produksi dan membatalkan transaksi uji di akhir.
 
 ~~~powershell
 $env:DB_ENV = 'development'

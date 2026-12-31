@@ -1,4 +1,4 @@
-"""Default hanya memeriksa. --apply membuat tabel dan memperbarui monitoring V2 6B."""
+"""Periksa tabel sesuai DB_ENV. --apply menyiapkan tabel dengan konfirmasi khusus produksi."""
 import argparse
 import logging
 import os
@@ -150,19 +150,28 @@ def prepare(cur, columns, *, apply=False, base=TABLE, monitor="etl_monitoring"):
 
 
 def run(apply=False):
-    if database_env() != "production":
-        raise ConfigError("Persiapan ini memerlukan DB_ENV=production")
-    columns = load_columns(mapping.OUTPUT)
+    mode = database_env()
     options = read_config("POSTGRES")
+    logging.info("DB_ENV=%s | Host=%s | Port=%s | Database=%s | Schema=%s",
+                 mode, options["host"], options["port"], options["dbname"], SCHEMA)
+    if apply and mode == "production":
+        logging.warning("Anda akan membuat tabel atau memperbarui struktur monitoring di PRODUCTION.")
+        try:
+            answer = input("Ketik PRODUCTION untuk melanjutkan: ")
+        except (EOFError, KeyboardInterrupt):
+            answer = ""
+        if answer != "PRODUCTION":
+            raise ConfigError("Konfirmasi dibatalkan. Tidak ada perubahan.")
+    columns = load_columns(mapping.OUTPUT)
     with psycopg.connect(**options) as db, db.transaction(), db.cursor() as cur:
         if not apply:
             cur.execute("SET TRANSACTION READ ONLY")
-        verify_target(cur, options, "production")
+        verify_target(cur, options, mode)
         ids, created = prepare(cur, columns, apply=apply)
     logging.info("Transaksi selesai | Dibuat %d tabel", len(created))
     with psycopg.connect(**options) as db, db.transaction(), db.cursor() as cur:
         cur.execute("SET TRANSACTION READ ONLY")
-        verify_target(cur, options, "production")
+        verify_target(cur, options, mode)
         verified, _ = prepare(cur, columns)
         if verified != ids:
             raise ValidationError("Identitas tabel berubah setelah transaksi")
@@ -178,7 +187,7 @@ def run(apply=False):
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Buat tabel yang belum ada dan migrasi monitoring 6B")
+    parser.add_argument("--apply", action="store_true", help="Buat tabel yang belum ada dan perbarui monitoring")
     try:
         run(parser.parse_args().apply)
     except (ConfigError, ValidationError) as error:
