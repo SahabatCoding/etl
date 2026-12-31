@@ -176,6 +176,7 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
             monitoring.progress(total, batch, totals)
             logging.info("Checkpoint %s | Batch %d | Total %d", day, batch, total)
         with conn.cursor() as cur:
+            monitoring.record_staging(cur, qualified(stage))
             actual = staging_digest(conn, stage, columns, day)
             if not total or actual != (total, last, digest.hexdigest()):
                 raise ValidationError("Validasi akhir staging gagal")

@@ -109,7 +109,7 @@ def _execute(limit=None):
         attempt = 0
         def execute_attempt():
             nonlocal attempt
-            monitor.update(retries=attempt, rows=0, batches=0, source=(None,) * 4)
+            monitor.start_attempt(attempt)
             attempt += 1
             return run_once(position, replace, dry_run, limit)
 

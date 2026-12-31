@@ -2,12 +2,35 @@
 import unittest
 from datetime import date
 from decimal import Decimal
-from unittest.mock import patch
+from unittest.mock import Mock, patch
+
+from psycopg import sql
+import monitoring
 
 from monitoring import Monitor, SourceTotals
 
 
 class MonitoringTests(unittest.TestCase):
+    def test_staging_single_query(self):
+        cursor = Mock()
+        cursor.fetchone.return_value = (3, Decimal("2.15"), 0, None)
+        monitor = Mock()
+        token = monitoring.active.set(monitor)
+        self.addCleanup(monitoring.active.reset, token)
+        monitoring.record_staging(cursor, sql.Identifier("test", "stage"))
+        cursor.execute.assert_called_once()
+        query = cursor.execute.call_args.args[0].as_string()
+        self.assertIn('FROM "test"."stage"', query)
+        self.assertNotIn("WHERE", query.upper())
+        self.assertEqual(query.count("SUM("), 3)
+        monitor.update.assert_called_once_with(staging=(3, Decimal("2.15"), 0, None))
+
+    def test_retry_clears_previous_totals(self):
+        monitor = Mock()
+        Monitor.start_attempt(monitor, 1)
+        monitor.update.assert_called_once_with(retries=1, rows=0, batches=0,
+                                               source=(None,) * 4, staging=(None,) * 4)
+
     def test_source_per_batch(self):
         totals = SourceTotals(["saldoBunga", "saldoPokok", "pokokAwal"])
         self.assertEqual(totals.snapshot(), (0, None, None, None))

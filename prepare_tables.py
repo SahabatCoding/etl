@@ -1,4 +1,4 @@
-"""Default hanya memeriksa. --apply membuat tabel dan memperbarui monitoring V2 6A."""
+"""Default hanya memeriksa. --apply membuat tabel dan memperbarui monitoring V2 6B."""
 import argparse
 import logging
 import os
@@ -12,7 +12,7 @@ import mapping
 from checkpoint import checkpoint_table, ensure_checkpoint
 from config import ConfigError, database_env, postgres_schema, read_config
 from create_table import KEY, SCHEMA, TABLE, ValidationError, create_statement, load_columns, relation
-from monitoring import SOURCE_COLUMNS, ensure_monitoring
+from monitoring import SOURCE_COLUMNS, STAGING_COLUMNS, ensure_monitoring
 from partition import qualified
 
 # Nama, tipe PostgreSQL, boleh NULL, default, mode identity.
@@ -31,7 +31,8 @@ LEGACY_MONITOR = [
     ("status", "TEXT", False, None, ""),
     ("error_message", "TEXT", True, None, ""),
 ]
-MONITOR = LEGACY_MONITOR + [(n, t, True, None, "") for n, t in SOURCE_COLUMNS]
+SOURCE_MONITOR = LEGACY_MONITOR + [(n, t, True, None, "") for n, t in SOURCE_COLUMNS]
+MONITOR = SOURCE_MONITOR + [(n, t, True, None, "") for n, t in STAGING_COLUMNS]
 CHECKPOINT = [(field, kind, False, None, "") for field, kind in (
     ("position", "DATE"), ("stage", "TEXT"), ("batch", "BIGINT"), ("last_id", "BIGINT"),
     ("total", "BIGINT"), ("digest", "TEXT"), ("version", "TEXT"), ("status", "TEXT")
@@ -120,14 +121,18 @@ def prepare(cur, columns, *, apply=False, base=TABLE, monitor="etl_monitoring"):
             except ValidationError as error:
                 if name != monitor or not apply:
                     raise
-                try:
-                    validate(cur, monitor, LEGACY_MONITOR, ("id",), False)
-                except ValidationError:
+                for previous in (SOURCE_MONITOR, LEGACY_MONITOR):
+                    try:
+                        validate(cur, monitor, previous, ("id",), False)
+                        break
+                    except ValidationError:
+                        continue
+                else:
                     raise error from None
                 upgrade = True
     if upgrade:
         ensure_monitoring(cur, qualified(monitor))
-        logging.info("Empat kolom total sumber ditambahkan ke %s", monitor)
+        logging.info("Kolom monitoring diperbarui di %s", monitor)
     if missing and not apply:
         raise ValidationError("Belum tersedia: " + ", ".join(missing))
     for name in missing:
@@ -173,7 +178,7 @@ def run(apply=False):
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Buat tabel yang belum ada dan migrasi monitoring 6A")
+    parser.add_argument("--apply", action="store_true", help="Buat tabel yang belum ada dan migrasi monitoring 6B")
     try:
         run(parser.parse_args().apply)
     except (ConfigError, ValidationError) as error:

@@ -82,6 +82,8 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
                 else:
                     if totals is not None and not report.source:
                         monitoring.progress(0, 0, totals)
+                    step = "Total staging PostgreSQL"
+                    monitoring.record_staging(cursor, target)
                     step = "COUNT PostgreSQL"
                     report.finish(cursor, target)
                 if report.passed:

@@ -27,7 +27,8 @@ def run():
 
     def row(key, product="TEST"):
         values = {"as_of_date": day, "tanggalCair": day, "idGadai": key, "produk": product}
-        values.update(pokokAwal=key, saldoPokok=Decimal("0.15") * key, saldoBunga=None)
+        values.update(pokokAwal=key, saldoPokok=Decimal("0.15") * key,
+                      saldoBunga=Decimal("0.00") if key == 4 else None)
         return tuple(values.get(n) for n in names)
 
     def interrupted():
@@ -55,8 +56,14 @@ def run():
                 source_sum_saldo_pokok,source_sum_saldo_bunga,total_rows,total_batch
                 FROM {} WHERE id=%s""").format(qualified(table)), (monitor.id,)).fetchone()
 
+        def staging():
+            return observer.execute(sql.SQL("""SELECT staging_count,staging_sum_pokok_awal,
+                staging_sum_saldo_pokok,staging_sum_saldo_bunga FROM {} WHERE id=%s""")
+                .format(qualified(table)), (monitor.id,)).fetchone()
+
         def dry_batches():
             yield [row(1), row(2)]
+            assert staging() == (None,) * 4
             assert totals() == (2, 3, Decimal("0.45"), None, 2, 1)
             yield [row(3)]
             assert totals() == (3, 6, Decimal("0.90"), None, 3, 2)
@@ -66,6 +73,7 @@ def run():
                 report = copy_batches(conn, columns, dry_batches(), day, base=base)
                 assert report.passed and report.transaction == "ROLLED BACK"
             monitor.update(status="SUCCESS")
+            assert staging() == (3, 6, Decimal("0.90"), None)
             assert totals() == (3, 6, Decimal("0.90"), None, 3, 2)
             assert observer.execute(sql.SQL("SELECT count(*) FROM {}").format(qualified(base))).fetchone() == (0,)
             assert observer.execute("""SELECT count(*) FROM pg_class WHERE relnamespace=%s::regnamespace
@@ -84,6 +92,7 @@ def run():
             cp = qualified(checkpoint_table(base))
             saved = observer.execute(sql.SQL("SELECT stage,batch,total FROM {}").format(cp)).fetchone()
             assert saved[1:] == (3, 3)
+            assert staging() == (None,) * 4
             assert totals() == (3, 6, Decimal("0.90"), None, 3, 3)
             # Perubahan pada prefix dengan jumlah dan ID tetap harus terdeteksi.
             changed = [[row(1, "CHANGED")], [row(2)], [row(3)], [row(4)]]
@@ -94,15 +103,21 @@ def run():
             else:
                 raise AssertionError("Perubahan sumber harus terdeteksi")
             assert attempt(changed, allow_resume=True, reset=True) == 4
-            expected = (4, 10, Decimal("1.50"), None, 4, 4)
+            expected = (4, 10, Decimal("1.50"), 0, 4, 4)
             assert totals() == expected
+            assert staging() == expected[:4]
+            monitor.start_attempt(1)
+            assert staging() == (None,) * 4
             assert observer.execute(sql.SQL("SELECT count(*) FROM {}").format(cp)).fetchone() == (0,)
             try:
                 attempt(interrupted(), allow_resume=True)
             except Retryable:
                 pass
+            assert staging() == (None,) * 4
+            monitor.start_attempt(2)
             assert attempt([[row(1)], [row(2)], [row(3)], [row(4)]], allow_resume=True) == 4
             assert totals() == expected
+            assert staging() == expected[:4]
             assert attempt([[row(1)], [row(2)], [row(3)], [row(4)]]) == 4
             assert totals() == expected
             result = observer.execute(sql.SQL('SELECT "idGadai" FROM {} ORDER BY 1')

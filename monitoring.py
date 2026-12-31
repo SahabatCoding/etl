@@ -16,6 +16,12 @@ SOURCE_COLUMNS = (
     ("source_sum_saldo_pokok", "NUMERIC"),
     ("source_sum_saldo_bunga", "NUMERIC"),
 )
+STAGING_COLUMNS = (
+    ("staging_count", "BIGINT"),
+    ("staging_sum_pokok_awal", "NUMERIC"),
+    ("staging_sum_saldo_pokok", "NUMERIC"),
+    ("staging_sum_saldo_bunga", "NUMERIC"),
+)
 LEGACY_NAMES = ("id", "job_name", "as_of_date", "dry_run", "start_time", "end_time",
                 "duration_seconds", "total_rows", "total_batch", "retry_count",
                 "status", "error_message")
@@ -57,16 +63,24 @@ def ensure_monitoring(executor, table):
             total_batch bigint NOT NULL DEFAULT 0, retry_count integer NOT NULL DEFAULT 0,
             status text NOT NULL, error_message text,
             source_count bigint, source_sum_pokok_awal numeric,
-            source_sum_saldo_pokok numeric, source_sum_saldo_bunga numeric
+            source_sum_saldo_pokok numeric, source_sum_saldo_bunga numeric,
+            staging_count bigint, staging_sum_pokok_awal numeric,
+            staging_sum_saldo_pokok numeric, staging_sum_saldo_bunga numeric
         )
     """).format(table))
     result = executor.execute(sql.SQL("SELECT * FROM {} LIMIT 0").format(table))
-    if tuple(c.name for c in result.description) == LEGACY_NAMES:
-        additions = sql.SQL(", ").join(
-            sql.SQL("ADD COLUMN IF NOT EXISTS {} {}").format(sql.Identifier(n), sql.SQL(t))
-            for n, t in SOURCE_COLUMNS
-        )
-        executor.execute(sql.SQL("ALTER TABLE {} {}").format(table, additions))
+    names = tuple(c.name for c in result.description)
+    if names == LEGACY_NAMES:
+        missing = SOURCE_COLUMNS + STAGING_COLUMNS
+    elif names == LEGACY_NAMES + tuple(n for n, _ in SOURCE_COLUMNS):
+        missing = STAGING_COLUMNS
+    else:
+        return
+    additions = sql.SQL(", ").join(
+        sql.SQL("ADD COLUMN IF NOT EXISTS {} {}").format(sql.Identifier(n), sql.SQL(t))
+        for n, t in missing
+    )
+    executor.execute(sql.SQL("ALTER TABLE {} {}").format(table, additions))
 
 
 class Monitor:
@@ -93,16 +107,21 @@ class Monitor:
     def warn(error):
         logging.warning("Monitoring gagal (%s). Periksa riwayat ETL.", type(error).__name__)
 
+    def start_attempt(self, attempt):
+        self.update(retries=attempt, rows=0, batches=0, source=(None,) * 4, staging=(None,) * 4)
+
     def update(self, *, rows=None, batches=None, retries=None, status=None, message=None,
-               source=None):
+               source=None, staging=None):
         if self.id is None:
             return
         try:
             # Reset boleh menulis NULL. Perubahan status saja mempertahankan total.
-            totals = sql.SQL("") if source is None else sql.SQL("""
-                source_count=%s, source_sum_pokok_awal=%s,
-                source_sum_saldo_pokok=%s, source_sum_saldo_bunga=%s,
-            """)
+            fields = []
+            values = []
+            for columns, data in ((SOURCE_COLUMNS, source), (STAGING_COLUMNS, staging)):
+                if data is not None:
+                    fields.extend(sql.SQL("{}=%s, ").format(sql.Identifier(n)) for n, _ in columns)
+                    values.extend(data)
             self.db.execute(sql.SQL("""
                 UPDATE {} SET
                     {}
@@ -111,7 +130,8 @@ class Monitor:
                     error_message=%s,
                     end_time=CASE WHEN %s THEN now() ELSE end_time END,
                     duration_seconds=%s WHERE id=%s
-            """).format(self.table, totals), (*(source or ()), rows, batches, retries, status, message, status is not None,
+            """).format(self.table, sql.SQL("").join(fields)),
+                (*values, rows, batches, retries, status, message, status is not None,
                   monotonic() - self.started, self.id))
         except Exception as error:
             self.warn(error)
@@ -128,3 +148,15 @@ def progress(rows, batches, totals):
     monitor = active.get()
     if monitor:
         monitor.update(rows=rows, batches=batches, source=totals.snapshot())
+
+
+def record_staging(cursor, target):
+    """Baca lewat transaksi ETL agar COPY yang belum di-commit juga terlihat."""
+    monitor = active.get()
+    if monitor is None:
+        return
+    cursor.execute(sql.SQL("""
+        SELECT COUNT(*), SUM("pokokAwal"), SUM("saldoPokok"), SUM("saldoBunga")
+        FROM {}
+    """).format(target))
+    monitor.update(staging=cursor.fetchone())

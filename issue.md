@@ -1,30 +1,30 @@
-# V2 Tahap 6A — Catat jumlah baris dan total nominal sumber per batch di etl_monitoring
+# V2 Tahap 6B — Catat jumlah baris dan total nominal staging di etl_monitoring
 
-Hitung total dari data MySQL yang sedang dibaca. Setelah setiap batch selesai, perbarui satu catatan penarikan di PostgreSQL dengan total dari batch pertama sampai batch terbaru.
+Tahap 6A (#19) sudah mencatat total dari MySQL. Setelah seluruh batch selesai masuk, hitung total dari tabel staging PostgreSQL dan simpan di baris monitoring yang sama. Total sumber tetap utuh.
 
-Contoh jika batch pertama berisi 50.000 baris dengan saldo pokok Rp100 miliar dan batch kedua berisi 50.000 baris dengan saldo pokok Rp120 miliar, catatan yang sama harus menunjukkan 100.000 baris dan Rp220 miliar.
+## Kolom baru
 
-## Perubahan
-
-- [ ] Tambahkan kolom berikut pada tabel `etl_monitoring` baru dan yang sudah ada. Pertahankan riwayat lama dan bedakan total yang belum dihitung dari nilai nol.
-
-| Kolom | Tipe PostgreSQL | Isi |
+| Kolom di etl_monitoring | Tipe | Perhitungan di staging |
 | --- | --- | --- |
-| `source_count` | BIGINT | Jumlah baris sumber |
-| `source_sum_pokok_awal` | NUMERIC | Total `pokokAwal` |
-| `source_sum_saldo_pokok` | NUMERIC | Total `saldoPokok` |
-| `source_sum_saldo_bunga` | NUMERIC | Total `saldoBunga` |
+| `staging_count` | BIGINT | Jumlah seluruh baris dengan `COUNT(*)` |
+| `staging_sum_pokok_awal` | NUMERIC | Jumlah `pokokAwal` |
+| `staging_sum_saldo_pokok` | NUMERIC | Jumlah `saldoPokok` |
+| `staging_sum_saldo_bunga` | NUMERIC | Jumlah `saldoBunga` |
 
-- [ ] Hitung sambil membaca batch 50.000 baris tanpa query tambahan ke MySQL. Gunakan `Decimal` dan ikuti aturan PostgreSQL untuk `COUNT(*)` dan `SUM` saat ada nilai `NULL`.
-- [ ] Perbarui keempat total bersama progres batch pada catatan yang sama, termasuk saat dry run. Jangan mengubah arti `total_rows` dan `total_batch`.
-- [ ] Saat retry atau resume, pastikan setiap baris hanya dihitung sekali, termasuk batch yang sudah tersimpan sebelum proses terhenti.
+## Pekerjaan
+
+- [ ] Tambahkan empat kolom pada tabel baru dan lama. Pertahankan riwayat dan biarkan nilai yang belum dihitung tetap `NULL`. Pastikan migrasi aman dijalankan ulang.
+- [ ] Setelah batch terakhir dan sebelum validasi akhir serta attach, jalankan satu query untuk menghitung `COUNT(*)` dan ketiga `SUM` atas seluruh staging penarikan tersebut.
+- [ ] Gunakan koneksi ETL untuk membaca staging agar data yang belum di-commit saat dry run ikut terhitung. Kirim hanya empat hasil agregasi ke Python untuk pencatatan ini.
+- [ ] Gunakan koneksi monitoring terpisah untuk memperbarui baris berdasarkan ID penarikan. Saat retry, kosongkan hasil staging percobaan sebelumnya. Saat resume, hitung seluruh staging termasuk batch yang sudah tersimpan.
 
 ## Kriteria lulus
 
-- [ ] Uji beberapa batch, termasuk batch terakhir yang tidak penuh, nominal desimal, nol dan `NULL`. Cocokkan keempat nilai setelah setiap batch dengan hasil yang diharapkan.
-- [ ] Simulasikan kegagalan di tengah proses. Pastikan total akhir setelah retry atau resume sama dengan penarikan tanpa gangguan.
-- [ ] Pastikan dry run menyimpan riwayat monitoring tanpa meninggalkan data atau checkpoint permanen.
+- [ ] Uji beberapa batch dengan batch terakhir tidak penuh. Cocokkan keempat hasil dengan data uji dan pastikan kolom sumber dari #19 tetap sama.
+- [ ] Uji nominal desimal, nol dan `NULL`. Semua baris masuk hitungan. `SUM` mengabaikan nilai kosong dan menghasilkan `NULL` jika tidak ada nominal yang terisi.
+- [ ] Uji gangguan di tengah proses, retry dan resume. Pastikan total parsial tidak tercatat sebagai hasil akhir dan tidak ada perhitungan ganda.
+- [ ] Uji dry run. Pastikan hasil monitoring tetap tersimpan setelah rollback tanpa meninggalkan data, staging atau checkpoint baru.
 
 ## Batas tahap
 
-Pertahankan validasi SHA-256 dan mekanisme attach yang berjalan sekarang. Penghitungan total staging masuk Tahap 6B. Perbandingan total sumber dan staging sebelum attach masuk Tahap 6C.
+Pertahankan validasi SHA-256 dan mekanisme attach yang berjalan sekarang. Perbandingan total sumber dengan staging sebagai syarat attach masuk Tahap 6C.

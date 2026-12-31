@@ -301,18 +301,26 @@ $env:DB_ENV = 'production'
 | Tabel | Yang perlu diperiksa |
 |---|---|
 | Outstanding | 79 kolom, UNIQUE (as_of_date, idGadai), induk RANGE (as_of_date). Partisi harian dibuat saat penarikan. |
-| etl_monitoring | 16 kolom, primary key id otomatis. |
+| etl_monitoring | 20 kolom, primary key id otomatis. |
 | cp_Outstanding | 8 kolom, primary key position. |
 
 ### V2 Tahap 6A — Total sumber
 
-Saat monitoring pertama kali berjalan, ETL menambahkan empat kolom pada tabel lama dengan susunan 12 kolom standar. Untuk menyiapkannya lebih awal di produksi, gunakan `prepare_tables.py --apply` setelah memeriksa target dan struktur seperti di atas. Akun memerlukan hak ALTER. Riwayat lama tetap ada dengan total sumber `NULL`.
+Saat monitoring dimulai, ETL melengkapi tabel lama dengan susunan standar 12 atau 16 kolom menjadi 20 kolom. Untuk menyiapkannya lebih awal di produksi, gunakan `prepare_tables.py --apply` setelah memeriksa target dan struktur seperti di atas. Akun memerlukan hak ALTER. Riwayat lama tetap ada dan kolom baru bernilai `NULL`.
 
 Setiap batch memperbarui satu baris per penarikan. `source_count` menghitung semua baris. `source_sum_pokok_awal`, `source_sum_saldo_pokok` dan `source_sum_saldo_bunga` menjumlahkan nominal MySQL sampai batch terakhir yang selesai. Nilai kosong dilewati. Jika seluruh nilai kosong, hasil SUM tetap `NULL`. Saat resume, ETL menghitung ulang bagian sumber yang sudah diverifikasi agar tidak dihitung dua kali.
 
+### V2 Tahap 6B — Total staging
+
+Setelah batch terakhir, PostgreSQL menghitung jumlah baris dan tiga total nominal dari seluruh staging dalam satu query. Saat resume, batch sebelumnya ikut dihitung. Saat retry, empat nilai staging dikosongkan sampai semua batch selesai lagi. Nilai nol berbeda dari `NULL`. Contohnya, jika seluruh saldo bunga kosong, hasil penjumlahannya tetap `NULL`.
+
+Saat dry run, riwayat tetap tersimpan setelah rollback. Periksa juga status penarikan karena total staging dicatat sebelum validasi akhir dan attach. Validasi SHA-256 tetap berjalan pada jalur commit.
+
 ```sql
-SELECT id, as_of_date, dry_run, status, total_batch, source_count,
-       source_sum_pokok_awal, source_sum_saldo_pokok, source_sum_saldo_bunga
+SELECT id, as_of_date, dry_run, status, total_batch, source_count, staging_count,
+       source_sum_pokok_awal, staging_sum_pokok_awal,
+       source_sum_saldo_pokok, staging_sum_saldo_pokok,
+       source_sum_saldo_bunga, staging_sum_saldo_bunga
 FROM bronze_promas.etl_monitoring
 ORDER BY id DESC LIMIT 5;
 ```
