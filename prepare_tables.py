@@ -1,4 +1,4 @@
-"""Tahap 5B. Default hanya memeriksa struktur. --apply membuat tabel yang belum ada."""
+"""Default hanya memeriksa. --apply membuat tabel dan memperbarui monitoring V2 6A."""
 import argparse
 import logging
 import os
@@ -12,12 +12,12 @@ import mapping
 from checkpoint import checkpoint_table, ensure_checkpoint
 from config import ConfigError, database_env, postgres_schema, read_config
 from create_table import KEY, SCHEMA, TABLE, ValidationError, create_statement, load_columns, relation
-from monitoring import ensure_monitoring
+from monitoring import SOURCE_COLUMNS, ensure_monitoring
 from partition import qualified
 
 # Nama, tipe PostgreSQL, boleh NULL, default, mode identity.
 STAMP = "TIMESTAMP WITH TIME ZONE"
-MONITOR = [
+LEGACY_MONITOR = [
     ("id", "BIGINT", False, None, "a"),
     ("job_name", "TEXT", False, None, ""),
     ("as_of_date", "DATE", False, None, ""),
@@ -31,6 +31,7 @@ MONITOR = [
     ("status", "TEXT", False, None, ""),
     ("error_message", "TEXT", True, None, ""),
 ]
+MONITOR = LEGACY_MONITOR + [(n, t, True, None, "") for n, t in SOURCE_COLUMNS]
 CHECKPOINT = [(field, kind, False, None, "") for field, kind in (
     ("position", "DATE"), ("stage", "TEXT"), ("batch", "BIGINT"), ("last_id", "BIGINT"),
     ("total", "BIGINT"), ("digest", "TEXT"), ("version", "TEXT"), ("status", "TEXT")
@@ -109,11 +110,24 @@ def prepare(cur, columns, *, apply=False, base=TABLE, monitor="etl_monitoring"):
     cur.execute("SET LOCAL search_path = pg_catalog")
     # Periksa semua objek lama sebelum menjalankan DDL pertama.
     missing = []
+    upgrade = False
     for name, spec in specs.items():
         if relation(cur, name) is None:
             missing.append(name)
         else:
-            validate(cur, name, *spec)
+            try:
+                validate(cur, name, *spec)
+            except ValidationError as error:
+                if name != monitor or not apply:
+                    raise
+                try:
+                    validate(cur, monitor, LEGACY_MONITOR, ("id",), False)
+                except ValidationError:
+                    raise error from None
+                upgrade = True
+    if upgrade:
+        ensure_monitoring(cur, qualified(monitor))
+        logging.info("Empat kolom total sumber ditambahkan ke %s", monitor)
     if missing and not apply:
         raise ValidationError("Belum tersedia: " + ", ".join(missing))
     for name in missing:
@@ -159,7 +173,7 @@ def run(apply=False):
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--apply", action="store_true", help="Buat tabel yang belum ada di produksi")
+    parser.add_argument("--apply", action="store_true", help="Buat tabel yang belum ada dan migrasi monitoring 6A")
     try:
         run(parser.parse_args().apply)
     except (ConfigError, ValidationError) as error:

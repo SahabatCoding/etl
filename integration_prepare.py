@@ -43,6 +43,17 @@ def run():
             assert created == names
             assert prepare() == (ids, [])
             print("PASS tiga tabel baru dan pengulangan tanpa perubahan")
+            for field, _ in app.SOURCE_COLUMNS:
+                cur.execute(sql.SQL("ALTER TABLE {} DROP COLUMN {}")
+                            .format(qualified(monitor), sql.Identifier(field)))
+            cur.execute(sql.SQL("""INSERT INTO {} (job_name,as_of_date,dry_run,status,total_rows)
+                VALUES ('test',current_date,true,'SUCCESS',7)""").format(qualified(monitor)))
+            assert prepare() == (ids, [])
+            assert prepare() == (ids, [])
+            cur.execute(sql.SQL("""SELECT total_rows,source_count,source_sum_pokok_awal,
+                source_sum_saldo_pokok,source_sum_saldo_bunga FROM {}""").format(qualified(monitor)))
+            assert cur.fetchall() == [(7, None, None, None, None)]
+            print("PASS migrasi monitoring berulang tanpa mengubah riwayat")
 
         app.ensure_checkpoint(cur, base)
         cur.execute(sql.SQL("INSERT INTO {} VALUES (current_date,'test',1,1,1,'x','v','RUNNING')")

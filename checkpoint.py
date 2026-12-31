@@ -106,6 +106,7 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
 
     names = [c[0] for c in columns]
     idx = names.index("idGadai")
+    totals = monitoring.SourceTotals(names)
     di = names.index("as_of_date")
     digest = hashlib.sha256()
     stage = None
@@ -129,6 +130,7 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
                             for group in rows:
                                 take = min(count - total, len(group))
                                 add_rows(digest, group[:take])
+                                totals.add(group[:take])
                                 total += take
                                 if total == count:
                                     if digest.hexdigest() == expected:
@@ -150,7 +152,7 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
             if stage is None:
                 raise ValidationError("Staging tidak tersedia")
         finish_commit(conn)
-        monitoring.progress(total, batch)
+        monitoring.progress(total, batch, totals)
         statement = sql.SQL("COPY {} ({}) FROM STDIN").format(
             qualified(stage), sql.SQL(",").join(map(sql.Identifier, names)))
         for group in rows:
@@ -161,6 +163,7 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
                     raise ValidationError("Tanggal atau urutan idGadai tidak valid")
                 last = row[idx]
             add_rows(digest, group)
+            totals.add(group)
             batch += 1
             total += len(group)
             with conn.cursor() as cur:
@@ -170,7 +173,7 @@ def run_batches(conn, columns, rows, day, *, replace=False, base=TABLE, allow_re
                 save_checkpoint(cur, day, base, stage, batch, last, total, digest.hexdigest(),
                                 "prefix-sha256-v1", "RUNNING")
             finish_commit(conn)
-            monitoring.progress(total, batch)
+            monitoring.progress(total, batch, totals)
             logging.info("Checkpoint %s | Batch %d | Total %d", day, batch, total)
         with conn.cursor() as cur:
             actual = staging_digest(conn, stage, columns, day)

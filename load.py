@@ -52,6 +52,7 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
     report = Validation(position)
     names = [col[0] for col in columns]
     date_index = names.index("as_of_date")
+    totals = monitoring.SourceTotals(names) if monitoring.active.get() else None
     retry_reason = None
     backup = None
     step = "Persiapan staging"
@@ -74,9 +75,13 @@ def copy_batches(connection, columns, batches, position, *, dry_run=True, replac
                             stream.write_row(row)
                     logging.info("Batch %03d | Baris %d | Total sementara %d | %.2f detik",
                                  report.batch_count, len(rows), report.source, monotonic() - start)
-                    monitoring.progress(report.source, report.batch_count)
+                    if totals is not None:
+                        totals.add(rows)
+                        monitoring.progress(report.source, report.batch_count, totals)
                     start = monotonic()
                 else:
+                    if totals is not None and not report.source:
+                        monitoring.progress(0, 0, totals)
                     step = "COUNT PostgreSQL"
                     report.finish(cursor, target)
                 if report.passed:

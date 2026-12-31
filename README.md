@@ -301,8 +301,21 @@ $env:DB_ENV = 'production'
 | Tabel | Yang perlu diperiksa |
 |---|---|
 | Outstanding | 79 kolom, UNIQUE (as_of_date, idGadai), induk RANGE (as_of_date). Partisi harian dibuat saat penarikan. |
-| etl_monitoring | 12 kolom, primary key id otomatis. |
+| etl_monitoring | 16 kolom, primary key id otomatis. |
 | cp_Outstanding | 8 kolom, primary key position. |
+
+### V2 Tahap 6A — Total sumber
+
+Saat monitoring pertama kali berjalan, ETL menambahkan empat kolom pada tabel lama dengan susunan 12 kolom standar. Untuk menyiapkannya lebih awal di produksi, gunakan `prepare_tables.py --apply` setelah memeriksa target dan struktur seperti di atas. Akun memerlukan hak ALTER. Riwayat lama tetap ada dengan total sumber `NULL`.
+
+Setiap batch memperbarui satu baris per penarikan. `source_count` menghitung semua baris. `source_sum_pokok_awal`, `source_sum_saldo_pokok` dan `source_sum_saldo_bunga` menjumlahkan nominal MySQL sampai batch terakhir yang selesai. Nilai kosong dilewati. Jika seluruh nilai kosong, hasil SUM tetap `NULL`. Saat resume, ETL menghitung ulang bagian sumber yang sudah diverifikasi agar tidak dihitung dua kali.
+
+```sql
+SELECT id, as_of_date, dry_run, status, total_batch, source_count,
+       source_sum_pokok_awal, source_sum_saldo_pokok, source_sum_saldo_bunga
+FROM bronze_promas.etl_monitoring
+ORDER BY id DESC LIMIT 5;
+```
 
 Tutup sesi persiapan produksi setelah selesai. Untuk uji sintetis gunakan profil development di sesi PowerShell terpisah. Skrip menolak profil produksi dan membatalkan transaksi uji di akhir.
 

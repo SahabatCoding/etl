@@ -1,13 +1,16 @@
 """Uji checkpoint PostgreSQL dengan tabel acak dan data sintetis."""
 from datetime import date
+from decimal import Decimal
 from uuid import uuid4
 
 import psycopg
 from psycopg import sql
 
 import mapping
+import monitoring
+from load import copy_batches
 from checkpoint import checkpoint_table, run_batches, RestartSource
-from config import read_config
+from config import database_env, read_config
 from create_table import SCHEMA, create_statement, load_columns
 from date_control import locked_date
 from partition import qualified
@@ -15,6 +18,8 @@ from retry import Retryable
 
 
 def run():
+    if database_env() != "development":
+        raise RuntimeError("Gunakan DB_ENV=development")
     columns = load_columns(mapping.OUTPUT)
     names = [c[0] for c in columns]
     base = "it_" + uuid4().hex[:12]
@@ -22,6 +27,7 @@ def run():
 
     def row(key, product="TEST"):
         values = {"as_of_date": day, "tanggalCair": day, "idGadai": key, "produk": product}
+        values.update(pokokAwal=key, saldoPokok=Decimal("0.15") * key, saldoBunga=None)
         return tuple(values.get(n) for n in names)
 
     def interrupted():
@@ -40,7 +46,35 @@ def run():
 
     with psycopg.connect(**read_config("POSTGRES")) as observer:
         observer.execute(create_statement(columns, base))
+        table = "mon_" + base
+        monitor = monitoring.Monitor(day, True, table=table)
+        token = monitoring.active.set(monitor)
+
+        def totals():
+            return observer.execute(sql.SQL("""SELECT source_count,source_sum_pokok_awal,
+                source_sum_saldo_pokok,source_sum_saldo_bunga,total_rows,total_batch
+                FROM {} WHERE id=%s""").format(qualified(table)), (monitor.id,)).fetchone()
+
+        def dry_batches():
+            yield [row(1), row(2)]
+            assert totals() == (2, 3, Decimal("0.45"), None, 2, 1)
+            yield [row(3)]
+            assert totals() == (3, 6, Decimal("0.90"), None, 3, 2)
+
         try:
+            with locked_date(day, False, base) as (conn, check):
+                report = copy_batches(conn, columns, dry_batches(), day, base=base)
+                assert report.passed and report.transaction == "ROLLED BACK"
+            monitor.update(status="SUCCESS")
+            assert totals() == (3, 6, Decimal("0.90"), None, 3, 2)
+            assert observer.execute(sql.SQL("SELECT count(*) FROM {}").format(qualified(base))).fetchone() == (0,)
+            assert observer.execute("""SELECT count(*) FROM pg_class WHERE relnamespace=%s::regnamespace
+                AND relkind='r' AND (relname=%s OR starts_with(relname,%s) OR starts_with(relname,%s))""",
+                (SCHEMA, checkpoint_table(base), "stg_" + base + "_", base + "_")).fetchone() == (0,)
+            print("PASS dry run, monitoring tersimpan tanpa data atau checkpoint")
+            monitor.close()
+            monitor = monitoring.Monitor(day, False, table=table)
+            monitoring.active.set(monitor)
             try:
                 attempt(interrupted(), allow_resume=True)
             except Retryable:
@@ -50,6 +84,7 @@ def run():
             cp = qualified(checkpoint_table(base))
             saved = observer.execute(sql.SQL("SELECT stage,batch,total FROM {}").format(cp)).fetchone()
             assert saved[1:] == (3, 3)
+            assert totals() == (3, 6, Decimal("0.90"), None, 3, 3)
             # Perubahan pada prefix dengan jumlah dan ID tetap harus terdeteksi.
             changed = [[row(1, "CHANGED")], [row(2)], [row(3)], [row(4)]]
             try:
@@ -59,17 +94,25 @@ def run():
             else:
                 raise AssertionError("Perubahan sumber harus terdeteksi")
             assert attempt(changed, allow_resume=True, reset=True) == 4
+            expected = (4, 10, Decimal("1.50"), None, 4, 4)
+            assert totals() == expected
             assert observer.execute(sql.SQL("SELECT count(*) FROM {}").format(cp)).fetchone() == (0,)
             try:
                 attempt(interrupted(), allow_resume=True)
             except Retryable:
                 pass
             assert attempt([[row(1)], [row(2)], [row(3)], [row(4)]], allow_resume=True) == 4
+            assert totals() == expected
+            assert attempt([[row(1)], [row(2)], [row(3)], [row(4)]]) == 4
+            assert totals() == expected
             result = observer.execute(sql.SQL('SELECT "idGadai" FROM {} ORDER BY 1')
                                       .format(qualified(base))).fetchall()
             assert result == [(1,), (2,), (3,), (4,)]
             print("PASS checkpoint, perubahan sumber, restart dan resume")
         finally:
+            monitoring.active.reset(token)
+            monitor.close()
+            observer.execute(sql.SQL("DROP TABLE IF EXISTS {}").format(qualified(table)))
             objects = observer.execute("""
                 SELECT relname FROM pg_class WHERE relnamespace=%s::regnamespace
                 AND relkind='r' AND (starts_with(relname,%s) OR starts_with(relname,%s))

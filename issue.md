@@ -1,29 +1,30 @@
-# V2 Tahap 5C — Uji penarikan Outstanding dari MySQL ke PostgreSQL produksi
+# V2 Tahap 6A — Catat jumlah baris dan total nominal sumber per batch di etl_monitoring
 
-Uji tabel yang disiapkan pada #17. Pastikan data satu tanggal bisa ditarik, divalidasi dan dibatalkan tanpa mengubah data tujuan. Hanya riwayat monitoring yang tetap tersimpan selama dry run.
+Hitung total dari data MySQL yang sedang dibaca. Setelah setiap batch selesai, perbarui satu catatan penarikan di PostgreSQL dengan total dari batch pertama sampai batch terbaru.
 
-## Persiapan
+Contoh jika batch pertama berisi 50.000 baris dengan saldo pokok Rp100 miliar dan batch kedua berisi 50.000 baris dengan saldo pokok Rp120 miliar, catatan yang sama harus menunjukkan 100.000 baris dan Rp220 miliar.
 
-- [ ] Pilih jam sepi dan pastikan tidak ada penarikan lain yang berjalan. Dry run tetap menjalankan query MySQL produksi.
-- [ ] Verifikasi host, database, schema dan struktur ketiga tabel. Jalankan `main.py` secara manual dengan `DB_ENV=production`, `APP_ENV=development`, `AS_OF_DATE=2026-12-26`, `BATCH_SIZE=50000`, `DRY_RUN=true` dan `REPLACE_PARTITION=false`. Pertahankan jadwal Windows di development.
-- [ ] Catat jumlah baris, partisi, staging dan checkpoint untuk tanggal uji sebelum penarikan. Jika status SKIP, laporkan dan hentikan pengujian tanpa mengaktifkan replace. SKIP belum membuktikan penarikan berhasil.
+## Perubahan
 
-## Uji bertahap
+- [ ] Tambahkan kolom berikut pada tabel `etl_monitoring` baru dan yang sudah ada. Pertahankan riwayat lama dan bedakan total yang belum dihitung dari nilai nol.
 
-Lanjutkan ke langkah berikutnya hanya setelah validasi dan rollback langkah sebelumnya terkonfirmasi.
+| Kolom | Tipe PostgreSQL | Isi |
+| --- | --- | --- |
+| `source_count` | BIGINT | Jumlah baris sumber |
+| `source_sum_pokok_awal` | NUMERIC | Total `pokokAwal` |
+| `source_sum_saldo_pokok` | NUMERIC | Total `saldoPokok` |
+| `source_sum_saldo_bunga` | NUMERIC | Total `saldoBunga` |
 
-- [ ] **5C.1** — Uji maksimal 1.000 baris dengan `--limit 1000`.
-- [ ] **5C.2** — Uji maksimal 50.000 baris dengan `--limit 50000`.
-- [ ] **5C.3** — Uji seluruh data satu tanggal tanpa `--limit`.
+- [ ] Hitung sambil membaca batch 50.000 baris tanpa query tambahan ke MySQL. Gunakan `Decimal` dan ikuti aturan PostgreSQL untuk `COUNT(*)` dan `SUM` saat ada nilai `NULL`.
+- [ ] Perbarui keempat total bersama progres batch pada catatan yang sama, termasuk saat dry run. Jangan mengubah arti `total_rows` dan `total_batch`.
+- [ ] Saat retry atau resume, pastikan setiap baris hanya dihitung sekali, termasuk batch yang sudah tersimpan sebelum proses terhenti.
 
-## Kriteria lulus setiap dry run
+## Kriteria lulus
 
-- [ ] Sebelum rollback, pastikan jumlah baris sumber dan tujuan sama serta lebih dari nol, tanggal sesuai, pasangan `as_of_date` dan `idGadai` unik, serta attach partisi berhasil diverifikasi.
-- [ ] Pastikan log menunjukkan `UJI PASSED` dan `ROLLED BACK`. Gunakan koneksi PostgreSQL lain untuk memastikan jumlah baris dan partisi kembali seperti semula, tanpa staging baru atau perubahan checkpoint.
-- [ ] Periksa `etl_monitoring` untuk setiap eksekusi. Cocokkan tanggal, `dry_run=true`, status `SUCCESS`, jumlah baris, batch dan retry dengan log.
-- [ ] Catat durasi, kecepatan, RAM puncak dan hasil verifikasi di `test_report.md` tanpa kredensial atau data nasabah. Jelaskan cara membaca hasilnya di README.
-- [ ] Jika validasi gagal, rollback tidak terkonfirmasi atau status UNKNOWN, hentikan rangkaian uji dan periksa tujuan sebelum mengulang.
+- [ ] Uji beberapa batch, termasuk batch terakhir yang tidak penuh, nominal desimal, nol dan `NULL`. Cocokkan keempat nilai setelah setiap batch dengan hasil yang diharapkan.
+- [ ] Simulasikan kegagalan di tengah proses. Pastikan total akhir setelah retry atau resume sama dengan penarikan tanpa gangguan.
+- [ ] Pastikan dry run menyimpan riwayat monitoring tanpa meninggalkan data atau checkpoint permanen.
 
-## 5C.4 — Commit permanen menunggu instruksi terpisah
+## Batas tahap
 
-Sampaikan hasil 5C.1–5C.3 kepada pengguna terlebih dahulu. Pembuatan dan pengerjaan issue ini tidak memberi izin untuk menyimpan data secara permanen. Hanya setelah seluruh pengujian lulus dan pengguna memberi instruksi eksplisit, jalankan penarikan penuh tanpa batas dengan `DRY_RUN=false`. Verifikasi commit, partisi, jumlah baris, keunikan dan monitoring dari koneksi terpisah. Kembalikan mode uji setelah selesai.
+Pertahankan validasi SHA-256 dan mekanisme attach yang berjalan sekarang. Penghitungan total staging masuk Tahap 6B. Perbandingan total sumber dan staging sebelum attach masuk Tahap 6C.
