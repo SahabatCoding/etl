@@ -2,7 +2,7 @@
 import os
 import unittest
 from datetime import date
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import config
 import extract
@@ -25,7 +25,7 @@ class ExtractTests(unittest.TestCase):
         self.enterContext(patch("main.load_columns", return_value=[(n,) for n in mapping.EXPECTED]))
         self.enterContext(patch("extract.read_config", return_value={}))
         self.connect = self.enterContext(patch("extract.pymysql.connect"))
-        self.cursor = self.connect.return_value.cursor.return_value.__enter__.return_value
+        self.cursor = self.connect.return_value.cursor.return_value
         self.cursor.description = [(name,) for name in mapping.EXPECTED]
         self.copy = self.enterContext(patch("main.copy_batches"))
 
@@ -117,6 +117,44 @@ class ExtractTests(unittest.TestCase):
             self.assertEqual(main.main(), 0)
         self.assertFalse(self.copy.call_args.kwargs["allow_resume"])
         self.assertIn("SUCCESS", str(logs.output))
+
+    def test_disconnected_stream_is_discarded_and_retried(self):
+        postgres = Mock()
+        self.check.return_value = (postgres, DateCheck("READY", self.position, "test"))
+        self.enterContext(patch.dict(os.environ, DRY_RUN="false", RETRY_ENABLED="true",
+                                     MAX_RETRIES="1", RETRY_DELAY="1"))
+        self.enterContext(patch("retry.sleep"))
+        mysql = extract.pymysql.connections.Connection(defer_connect=True)
+        mysql._current_timeout = mysql._read_timeout
+        mysql._sock = Mock()
+        mysql._rfile = Mock()
+        mysql._rfile.read.return_value = b""
+        cursor = mysql.cursor(extract.pymysql.cursors.SSCursor)
+        cursor._executed = "SELECT"
+        cursor.description = self.cursor.description
+        result = extract.pymysql.connections.MySQLResult(mysql)
+        result.unbuffered_active = True
+        mysql._result = cursor._result = result
+        self.enterContext(patch.object(mysql, "cursor", return_value=cursor))
+        self.enterContext(patch.object(cursor, "execute"))
+        self.connect.side_effect = [mysql, self.connect.return_value]
+        self.cursor.fetchmany.side_effect = [[(), ()], []]
+
+        def consume(connection, columns, rows, position, **options):
+            return sum(map(len, rows))
+
+        run_batches = self.enterContext(patch("main.run_batches", side_effect=consume))
+        with self.assertLogs(level="INFO") as logs:
+            status = main.main()
+        self.assertEqual(status, 0, logs.output)
+        self.assertIn("MySQL 2013", str(logs.output))
+        self.assertIn("SUCCESS", str(logs.output))
+        self.assertEqual(run_batches.call_count, 2)
+        postgres.rollback.assert_called_once()
+        self.assertFalse(result.unbuffered_active)
+        self.assertIsNone(result.connection)
+        self.assertIsNone(cursor.connection)
+        self.assertFalse(mysql.open)
 
     def test_unknown_no_retry(self):
         os.environ["DRY_RUN"] = "false"

@@ -33,3 +33,8 @@ Kerjakan per tahap. Lanjut setelah tahap sebelumnya berhasil. Gunakan bahasa yan
    - **6A - Catat total sumber.** Saat membaca batch MySQL, hitung jumlah baris (`COUNT`) dan total nilai (`SUM`) dari kolom nominal yang disepakati. Simpan hasilnya per penarikan di tabel `etl_monitoring` PostgreSQL.
    - **6B - Catat total staging.** Setelah semua batch masuk, hitung `COUNT` dan `SUM` untuk kolom yang sama langsung di PostgreSQL. Simpan hasil staging terpisah dari total sumber pada catatan monitoring yang sama.
    - **6C - Validasi dan attach partition.** Bandingkan kedua total, periksa tanggal dan pastikan tidak ada duplikasi `idGadai`. Jika semua pemeriksaan lolos, lakukan attach partition. Jika gagal, catat `FAILED` dan hentikan proses tanpa mengubah partisi aktif.
+
+## V3
+
+1. **Buat view tanggal terbaru di silver.** Buat view PostgreSQL `silver_promas."Outstanding"` yang membaca tabel induk bronze. Gunakan `MAX(as_of_date)` dari bronze dan tampilkan semua baris dengan tanggal tersebut. Setelah partisi dengan tanggal lebih baru berhasil di-commit, view otomatis menampilkan tanggal itu saat dibaca. Jika bronze kosong, hasil view juga kosong.
+2. **Uji V3 di development.** Muat dua tanggal dan pastikan keduanya ada di bronze, sementara silver hanya menampilkan semua baris dari tanggal terbaru. Uji juga staging gagal dan backfill tanggal lama. Pastikan pada kedua skenario itu tanggal yang tampil di silver tetap sama.

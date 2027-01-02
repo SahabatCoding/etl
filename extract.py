@@ -27,7 +27,8 @@ def open_source(position, names, timeout, *, limit=None, ordered=False):
     options = read_config("MYSQL")
     options.update(read_timeout=timeout, cursorclass=pymysql.cursors.SSCursor)
     with closing(pymysql.connect(**options)) as connection:
-        with connection.cursor() as cursor:
+        cursor = connection.cursor()
+        try:
             # Beri server waktu mengirim hasil saat klien sibuk COPY ke PostgreSQL.
             # Hanya untuk sesi ini. Jangan turunkan timeout bawaan server.
             cursor.execute("SET SESSION net_write_timeout = GREATEST(@@session.net_write_timeout, %s)",
@@ -41,6 +42,14 @@ def open_source(position, names, timeout, *, limit=None, ordered=False):
             if actual != names:
                 raise ColumnMismatch("Jumlah, nama, kapitalisasi atau urutan kolom tidak sesuai mapping")
             yield cursor
+        finally:
+            # Koneksi ini khusus untuk satu SELECT. Buang hasil yang tersisa
+            # agar finalizer PyMySQL tidak mencoba membaca socket yang putus.
+            for result in (cursor._result, connection._result):
+                if result is not None and result.unbuffered_active:
+                    result.unbuffered_active = False
+                    result.connection = None
+            cursor.connection = None
 
 
 def batches(cursor, size):
