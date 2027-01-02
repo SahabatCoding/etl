@@ -156,3 +156,27 @@ Jalankan `python -m unittest discover -q` dan `python integration_transaction.py
 - Commit menyimpan seluruh baris sekaligus. Selama setiap pembacaan batch, koneksi kedua hanya melihat isi awal. Tanggal yang sudah terisi menghasilkan `SKIP`.
 - Dry run untuk attach dan replace membatalkan perubahan data. Selisih SUM saldoPokok yang disengaja setelah batch terakhir menghasilkan `FAILED` dan rollback. Isi dan identitas partisi lama tetap sama. Staging dan backup percobaan tidak tersisa.
 - Monitoring mencatat status, mode, jumlah batch dan jumlah baris setelah rollback. Commit berhasil saat tabel checkpoint belum ada dan saat tabel uji berisi checkpoint lama dikunci eksklusif. ID 1 sampai 3 tetap dimuat meski checkpoint menunjukkan ID 2. Isi checkpoint tetap sama.
+
+## V4 Tahap 2 — Retry dari batch pertama (#26)
+
+Jalankan `python integration_retry.py` dengan `DB_ENV=development` di `datamart_dev`. Skrip memakai tabel terpisah, mapping 79 kolom dan data sintetis yang sama dengan #25. Selama uji, retry aktif dengan batas satu kali, jeda satu detik, ukuran batch 50.000 dan replace nonaktif. Cursor sintetis menyimulasikan MySQL 2013 saat membaca batch 10. COPY, rollback, lock, monitoring dan commit berjalan di PostgreSQL.
+
+| Tahap | Hasil pengamatan |
+|---|---|
+| Percobaan 1 | Monitoring mencatat 9 batch dan 450.000 baris sebelum sumber terputus. |
+| Sebelum retry | Setelah rollback, status transaksi PostgreSQL kembali ke `IDLE`. Koneksi kedua melihat 0 baris di induk, staging sudah hilang dan lock tanggal bisa diambil kembali. |
+| Percobaan 2 | Lock diambil lagi. Total direset sebelum sumber dibuka. Pembacaan mulai dari ID 1 dan selesai di ID 1.000.000. |
+| Setelah commit | Satu baris monitoring dengan ID yang sama, status `SUCCESS`, `retry_count=1`, 20 batch, 1.000.000 baris dan 1.000.000 ID unik untuk 2000-01-02. |
+
+| Pemeriksaan | Sumber | Staging | Induk setelah commit |
+|---|---:|---:|---:|
+| COUNT | 1.000.000 | 1.000.000 | 1.000.000 |
+| SUM pokokAwal | 100.000.000 | 100.000.000 | 100.000.000 |
+| SUM saldoPokok | 80.000.000 | 80.000.000 | 80.000.000 |
+| SUM saldoBunga | 5.000.000 | 5.000.000 | 5.000.000 |
+
+Pada skenario terpisah, koneksi kedua mengisi tanggal 2000-01-03 saat jeda retry. Pemeriksaan ulang menghasilkan `SKIP` dan sumber hanya dibuka satu kali.
+
+Seluruh 129 unit test lulus dengan `python -m unittest discover -q`. Simulasi timeout sebelum transaksi dapat diulang. Dengan batas tiga retry, empat percobaan gagal menghasilkan `FAILED` setelah jeda simulasi 30, 60 dan 120 detik. Kegagalan validasi, rollback yang tidak terkonfirmasi dan commit `UNKNOWN` menghentikan retry otomatis. Untuk `UNKNOWN`, periksa partisi tujuan sebelum menjalankan ulang secara manual.
+
+Uji regresi `integration_transaction.py` dan `integration_staging.py` juga lulus.

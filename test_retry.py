@@ -14,7 +14,7 @@ from retry import Retryable, run_with_retry, transient_reason
 
 class RetryTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch("monitoring.Monitor"))
+        self.monitor = self.enterContext(patch("monitoring.Monitor")).return_value
         self.enterContext(patch.dict(os.environ, clear=True, BATCH_SIZE="50000",
                                      MYSQL_READ_TIMEOUT="3600"))
         self.enterContext(patch("config.load_environment"))
@@ -51,8 +51,23 @@ class RetryTests(unittest.TestCase):
         with self.assertLogs(level="INFO") as logs:
             self.assertEqual(main.main(), 1)
         self.assertEqual(self.connect.call_count, 4)
+        self.assertEqual(self.monitor.start_attempt.call_args_list, [call(i) for i in range(4)])
+        self.assertEqual(self.monitor.update.call_args.kwargs["status"], "FAILED")
+        self.assertIn("Batas retry", self.monitor.update.call_args.kwargs["message"])
+        self.assertNotIn("secret", self.monitor.update.call_args.kwargs["message"])
         self.assertEqual(self.wait.call_args_list, [call(30), call(60), call(120)])
         self.assertNotIn("secret", str(logs.output))
+        self.source.assert_not_called()
+
+    def test_connect_timeout_then_skip_in_same_run(self):
+        self.connect.side_effect = [psycopg.errors.ConnectionTimeout(), self.db()]
+        self.status.return_value = (42, True)
+        with self.assertLogs(level="WARNING"):
+            self.assertEqual(main.main(), 0)
+        self.assertEqual(self.connect.call_count, 2)
+        self.wait.assert_called_once_with(30)
+        self.assertEqual(self.monitor.start_attempt.call_args_list, [call(0), call(1)])
+        self.monitor.update.assert_called_once_with(status="SKIP", message=None)
         self.source.assert_not_called()
 
     def test_disabled_or_zero(self):
@@ -95,6 +110,20 @@ class RetryTests(unittest.TestCase):
         conn.rollback.assert_called_once()
         self.wait.assert_not_called()
 
+    def test_stream_timeout_with_unconfirmed_rollback_stops(self):
+        conn = self.connect.return_value = self.db()
+        conn.rollback.side_effect = ConnectionResetError()
+        self.source.return_value.__enter__.return_value.fetchmany.side_effect = TimeoutError()
+        columns = [(name,) for name in ("as_of_date", "pokokAwal", "saldoPokok", "saldoBunga")]
+        with patch("main.load_columns", return_value=columns), \
+                patch("load.create_staging", return_value="stg_test"), self.assertLogs(level="ERROR") as logs:
+            self.assertEqual(main.main(), 1)
+        self.assertIn("Rollback tidak terkonfirmasi", str(logs.output))
+        conn.rollback.assert_called_once()
+        conn.commit.assert_not_called()
+        self.connect.assert_called_once()
+        self.wait.assert_not_called()
+
     def test_terminal_errors(self):
         self.connect.return_value = self.db()
         for error, code in [(pymysql.OperationalError(1045, "secret"), 1),
@@ -121,6 +150,8 @@ class RetryTests(unittest.TestCase):
         with patch("main.copy_batches", side_effect=main.CommitUnknown), self.assertLogs() as logs:
             self.assertEqual(main.main(), 2)
         self.assertIn("Periksa data", str(logs.output))
+        self.monitor.update.assert_called_once_with(status="UNKNOWN", message="Periksa data tujuan sebelum mengulang.")
+        self.connect.assert_called_once()
         self.wait.assert_not_called()
 
     def test_stream_cleanup_does_not_mask_retry(self):

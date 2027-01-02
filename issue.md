@@ -1,27 +1,22 @@
-# V4 Tahap 1 — Hentikan penggunaan checkpoint dan gunakan satu transaksi per percobaan ETL
+# V4 Tahap 2 — Ulangi ETL dari batch pertama setelah gangguan sementara
 
-Simpan seluruh batch untuk satu tanggal dalam satu transaksi PostgreSQL. Setiap percobaan ETL (attempt) dimulai dari batch pertama. Data baru tersedia setelah seluruh batch lolos validasi, partisi terpasang, dan transaksi berhasil di-commit.
+Setelah perubahan transaksi di #25, pastikan ETL dapat mengulang satu tanggal dengan aman. Setiap percobaan (attempt) memakai satu transaksi data PostgreSQL. Hasil percobaan yang dibatalkan tidak boleh ikut dihitung.
 
-## Pengukuran awal di development
+## Aturan retry
 
-- [ ] Sebelum mengubah alur, ukur durasi dan penggunaan RAM puncak ETL lama untuk 1 juta baris. Catat data uji, ukuran batch, dan jumlah batch agar pengukuran V4 bisa diulang dengan kondisi yang sama.
-- [ ] Simulasikan kegagalan di batch terakhir. Catat waktu yang sudah terpakai saat gagal dan waktu tambahan untuk memproses ulang dari batch pertama sampai selesai.
+- [ ] Gunakan mekanisme retry yang sudah ada. Ulangi hanya untuk gangguan sementara jika transaksi belum dimulai atau PostgreSQL sudah mengonfirmasi rollback.
+- [ ] Ikuti `RETRY_ENABLED`, `MAX_RETRIES`, dan jeda bertahap berdasarkan `RETRY_DELAY` di `.env`. Hentikan proses saat batas retry habis.
+- [ ] Pada setiap retry, ambil kembali lock tanggal dan periksa ulang data tujuan sebelum membuka sumber. Jika hasilnya `SKIP`, hentikan penarikan untuk tanggal tersebut.
+- [ ] Pertahankan identitas run yang sama. Naikkan nomor percobaan, mulai dari batch 1, dan hitung ulang jumlah baris serta total nominal dari nol.
+- [ ] Hentikan proses jika validasi gagal atau rollback tidak terkonfirmasi. Jika hasil commit tidak pasti, catat `UNKNOWN`, hentikan retry otomatis, dan periksa data tujuan sebelum menjalankan ulang.
 
-## Langkah pengerjaan
+## Pengujian di development
 
-- [ ] Pertahankan lock tanggal dan pemeriksaan `SKIP` sebelum memuat data.
-- [ ] Hentikan pembacaan dan penulisan checkpoint serta fitur resume batch. Simpan tabel checkpoint dan histori lama selama transisi.
-- [ ] Gunakan satu transaksi untuk membuat staging, menyalin seluruh batch dengan COPY, memvalidasi data, lalu memasang atau mengganti partisi (attach atau replace). Lakukan commit sekali setelah semua langkah berhasil.
-- [ ] Jika proses gagal sebelum commit atau `DRY_RUN=true`, lakukan rollback seluruh transaksi data. Pertahankan monitoring lama melalui koneksi terpisah agar riwayat proses tetap tercatat.
+Gunakan `DB_ENV=development`, tabel uji terpisah di `datamart_dev`, dan data sintetis yang sama dengan #25 (20 batch × 50.000 baris).
 
-## Kriteria penerimaan
-
-Gunakan beberapa batch di development. Periksa hasil dari koneksi PostgreSQL kedua.
-
-- [ ] Selama pemuatan, data parsial tidak terlihat di tabel induk. Setelah commit, semua baris dari seluruh batch tersedia dan jumlahnya sesuai sumber.
-- [ ] Jika validasi setelah batch terakhir gagal, seluruh perubahan data dibatalkan. Pada skenario replace, partisi lama tetap utuh.
-- [ ] Dry run membatalkan seluruh perubahan data, termasuk staging dan perubahan partisi. Riwayat monitoring tetap tersedia.
-- [ ] ETL berhasil saat tabel checkpoint tidak tersedia di lingkungan uji terisolasi. Jika ada checkpoint lama, ETL tetap mulai dari batch pertama dan isi checkpoint lama tetap utuh.
-- [ ] Catat hasil pengujian dan pengukuran awal di `test_report.md` tanpa data nasabah.
-
-Aturan retry otomatis dibahas di V4 Tahap 2. Pembersihan kode dan tabel lama dijadwalkan pada Tahap 10.
+- [ ] Simulasikan koneksi sumber terputus saat membaca batch 10 pada percobaan pertama. Pastikan rollback terkonfirmasi sebelum retry. Periksa dari koneksi kedua bahwa data percobaan pertama tidak muncul di tabel induk.
+- [ ] Pastikan percobaan kedua membaca ulang batch 1 sampai 20, lolos validasi, dan berhasil commit. Monitoring mencatat satu run dengan satu retry.
+- [ ] Cocokkan 1.000.000 baris dan total `pokokAwal`, `saldoPokok`, serta `saldoBunga` dengan sumber. Pastikan kombinasi `as_of_date` dan `idGadai` tidak ganda.
+- [ ] Uji gangguan sebelum transaksi dan skenario tanggal sudah terisi saat menunggu retry. Pastikan pemeriksaan ulang menghasilkan `SKIP` jika replace dinonaktifkan.
+- [ ] Uji validasi gagal, rollback tidak terkonfirmasi, batas retry habis, dan commit `UNKNOWN`. Pastikan tidak ada percobaan tambahan setelah kondisi berhenti tercapai.
+- [ ] Catat hasil pengujian di `test_report.md` tanpa data nasabah.

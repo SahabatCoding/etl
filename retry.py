@@ -29,18 +29,21 @@ def transient_reason(error):
     return None
 
 
-def run_with_retry(position, operation, retries, delay):
-    for attempt in range(1, retries + 2):
-        logging.info("Posisi %s | Percobaan %d/%d", position, attempt, retries + 1)
+def run_with_retry(position, operation, retries, delay, *, on_attempt=None):
+    """Mulai dari nol retry. Siapkan monitoring sebelum mengambil lock tiap percobaan."""
+    for retry_count in range(retries + 1):
+        logging.info("Posisi %s | Percobaan %d/%d", position, retry_count + 1, retries + 1)
+        if on_attempt is not None:
+            on_attempt(retry_count)
         try:
             return operation()
         except Retryable as error:
-            if attempt > retries:
+            if retry_count == retries:
                 logging.error("FAILED | Posisi %s | Percobaan %d | %s | Tidak ada retry tersisa",
-                              position, attempt, error)
+                              position, retry_count + 1, error)
                 raise
-            wait = delay * 2 ** (attempt - 1)
+            wait = delay * 2 ** retry_count
             logging.warning("Posisi %s | Retry %d/%d | %s | Tunggu %d detik",
-                            position, attempt, retries, error, wait)
+                            position, retry_count + 1, retries, error, wait)
         # Seluruh context manager percobaan sebelumnya sudah ditutup.
         sleep(wait)

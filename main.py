@@ -1,7 +1,7 @@
 """ETL Outstanding V4. Satu transaksi data per percobaan. Mode uji aktif secara default."""
 import argparse
 import logging
-
+from functools import partial
 from time import monotonic
 
 import psutil
@@ -72,14 +72,9 @@ def _execute(limit=None):
         replace = read_replace()
         retries, delay = read_retry_config()
         step = "penarikan dan pemuatan"
-        attempt = 0
-        def execute_attempt():
-            nonlocal attempt
-            monitor.start_attempt(attempt)
-            attempt += 1
-            return run_once(position, replace, dry_run, limit)
-
-        check, report = run_with_retry(position, execute_attempt, retries, delay)
+        execute_attempt = partial(run_once, position, replace, dry_run, limit)
+        check, report = run_with_retry(position, execute_attempt, retries, delay,
+                                       on_attempt=monitor.start_attempt)
         if report is None:
             if check.status == "SKIP":
                 monitor.outcome = "SKIP"
@@ -96,7 +91,8 @@ def _execute(limit=None):
             return 0
         logging.error("FAILED | Status transaksi tidak sesuai mode")
         return 1
-    except Retryable:
+    except Retryable as error:
+        monitor.failure_reason = f"Batas retry tercapai. {error}"
         return 1
     except CommitUnknown:
         logging.error("UNKNOWN | Periksa data tanggal %s sebelum menarik ulang. Tidak ada retry otomatis.",
