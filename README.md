@@ -227,6 +227,23 @@ Kode keluar 0 mencakup SKIP, uji yang lulus dan commit sukses. Kode 1 menandakan
 
 Selama transisi, simpan tabel dan histori lama. ETL mengabaikan `SOURCE_SNAPSHOT_VERIFIED` dan checkpoint lama. Jika status commit `UNKNOWN`, periksa partisi tujuan sebelum mengulang. Untuk menguji alur ini di `datamart_dev`, jalankan `python integration_transaction.py` dengan `DB_ENV=development`.
 
+## V4 Tahap 3 - Struktur monitoring di development
+
+Gunakan akun PostgreSQL yang bisa membuat schema di `datamart_dev`. Dari folder proyek, jalankan uji [struktur monitoring](sql/etl_monitoring.sql) di PowerShell.
+
+```powershell
+$env:DB_ENV = 'development'
+.\.venv\Scripts\python.exe integration_monitoring_schema.py
+```
+
+Skrip membatalkan transaksi uji setelah memeriksa struktur dan aturan penyimpanan. Untuk memasang struktur setelah uji lulus, jalankan `integration_monitoring_schema.py` dengan opsi `--apply`.
+
+```powershell
+.\.venv\Scripts\python.exe integration_monitoring_schema.py --apply
+```
+
+Di DBeaver, refresh `datamart_dev → Schemas → etl_monitoring → Tables`. Tabel `job_run` menyimpan ringkasan tiap eksekusi dan `batch_run` menyimpan detail tiap percobaan dan batch. Pada Tahap 3, ETL masih mencatat proses ke `bronze_promas.etl_monitoring`. Pengisian otomatis kedua tabel baru dijadwalkan pada Tahap 4 dan 5.
+
 ## V2 Tahap 3B - Resume dan checkpoint (arsip sebelum V4)
 
 Penarikan dengan commit menyimpan staging dan checkpoint dalam satu transaksi per batch. Kunci sesi PostgreSQL menjaga tanggal selama proses aktif. Setelah semua batch valid, attach atau replace dan penghapusan checkpoint dilakukan dalam satu transaksi. Mode `DRY_RUN` tetap memakai alur rollback tanpa checkpoint.

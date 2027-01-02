@@ -180,3 +180,16 @@ Pada skenario terpisah, koneksi kedua mengisi tanggal 2000-01-03 saat jeda retry
 Seluruh 129 unit test lulus dengan `python -m unittest discover -q`. Simulasi timeout sebelum transaksi dapat diulang. Dengan batas tiga retry, empat percobaan gagal menghasilkan `FAILED` setelah jeda simulasi 30, 60 dan 120 detik. Kegagalan validasi, rollback yang tidak terkonfirmasi dan commit `UNKNOWN` menghentikan retry otomatis. Untuk `UNKNOWN`, periksa partisi tujuan sebelum menjalankan ulang secara manual.
 
 Uji regresi `integration_transaction.py` dan `integration_staging.py` juga lulus.
+
+## V4 Tahap 3 — Struktur etl_monitoring (#27)
+
+Uji `integration_monitoring_schema.py` lulus di `datamart_dev` dengan `DB_ENV=development`. Transaksi data uji di-rollback sebelum pemasangan melalui `--apply`. Koneksi baru memverifikasi struktur setelah commit dan pengulangan DDL. Seluruh 129 unit test lulus.
+
+| Pemeriksaan | Hasil |
+|---|---|
+| Nama dan tipe kolom | `job_run` dan `batch_run` masing-masing memiliki 22 kolom sesuai desain. |
+| Primary key dan indeks | PostgreSQL menghasilkan `run_id` dan `batch_id` otomatis. Indeks pada `job_run.as_of_date` valid. |
+| Keunikan batch | Duplikat batch 1 pada percobaan 1 ditolak. Batch 1 pada percobaan 2 untuk job yang sama diterima. |
+| Relasi dan kolom wajib | ID job yang tidak terdaftar ditolak oleh foreign key. Nilai NULL pada `run_id`, `attempt_no` atau `batch_no` ditolak. |
+| Hasil pengukuran | Nilai nol tersimpan sebagai nol. Hasil yang belum diisi tetap NULL. |
+| Data setelah pemasangan | Kedua tabel baru berisi 0 baris. Tabel lama `bronze_promas.etl_monitoring` berisi 7 baris dengan ID tertinggi 7 sebelum dan sesudah pemasangan. |
