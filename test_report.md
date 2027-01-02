@@ -131,3 +131,25 @@ Pengukuran di PostgreSQL development memakai tabel terpisah, 345.725 baris sinte
 Target di bawah satu menit tercapai pada uji lokal. Acuan produksi sebelumnya sekitar 280 detik. Beban jaringan, server dan isi baris produksi berbeda sehingga durasi produksi 6C masih perlu diukur dari log penarikan berikutnya. Pengujian ini tidak mengakses MySQL produksi.
 
 Uji integrasi development untuk COPY, staging dan checkpoint lulus. Selisih saldo yang sengaja dibuat menggagalkan dry run dan replace sebelum attach. Koneksi kedua memastikan partisi lama tetap utuh. Uji resume menolak perubahan pada bagian sumber yang sudah disimpan. Uji jalur normal memastikan fungsi pembacaan ulang staging untuk SHA-256 tidak dipanggil.
+
+## V3 Tahap 2 — Integrasi bronze dan silver (#23)
+
+**Lulus 4 dari 4 skenario di `datamart_dev`.** Skrip memakai definisi view yang terpasang di PostgreSQL dan mengarahkannya ke induk uji dengan struktur Outstanding. Setiap tanggal memakai dua batch sintetis melalui `run_batches`. Koneksi kedua memeriksa histori bronze dan membandingkan seluruh kolom dengan `EXCEPT ALL` dari kedua arah agar duplikasi juga terdeteksi.
+
+| Proses | Status ETL | Tanggal silver | Baris bronze terbaru | Baris silver | Kurang di silver | Lebih di silver |
+|---|---|---|---:|---:|---:|---:|
+| B · 2026-12-30 | SUCCESS | 2026-12-30 | 2 | 2 | 0 | 0 |
+| C · 2026-12-31 | SUCCESS | 2026-12-31 | 3 | 3 | 0 | 0 |
+| D · 2027-01-01 | FAILED sesuai rencana | 2026-12-31 | 3 | 3 | 0 | 0 |
+| A · 2026-12-29 (backfill) | SUCCESS | 2026-12-31 | 3 | 3 | 0 | 0 |
+
+Pada D, skrip sengaja mengubah `saldoPokok` di staging. Validasi menolak selisih SUM sebelum attach. Setelah backfill, bronze uji berisi A (4 baris), B (2 baris) dan C (3 baris). Skrip menghapus objek uji setelah pemeriksaan.
+
+Pemeriksaan terpisah dalam transaksi read-only pada objek asli menunjukkan 344.426 baris untuk 2026-12-28 di bronze terbaru dan 344.426 baris di silver. Selisih kedua arah nol. Pemeriksaan katalog PostgreSQL menemukan nol objek uji tersisa.
+
+Untuk mengulang, pastikan view Tahap 1 dan `metadata/column_mapping.json` tersedia. Jalankan dari folder proyek di PowerShell. Tanggal A sampai D mengikuti empat hari setelah tanggal terakhir di bronze. Log `FAILED` untuk D diharapkan. Hasil akhir yang benar ditandai `PASS V3`.
+
+```powershell
+$env:DB_ENV = 'development'
+.\.venv\Scripts\python.exe integration_silver.py
+```

@@ -120,6 +120,20 @@ Perintah langkah 3 boleh dijalankan ulang. Tabel yang sudah cocok dipertahankan.
 
 Sampai di sini persiapan tabel selesai. Tidak perlu menjalankan `main.py` atau Task Scheduler untuk membuat tabel. Jadwal Windows dari laptop lama perlu disiapkan terpisah. Hindari mengaktifkan dua jadwal untuk tujuan produksi yang sama.
 
+## V3 Tahap 1 — View Outstanding terbaru
+
+Setelah tabel induk tersedia, buka koneksi `datamart_dev` di DBeaver. Jika schema `silver_promas` belum ada, buat dengan `CREATE SCHEMA silver_promas;`. Jalankan [sql/silver_outstanding.sql](sql/silver_outstanding.sql) dengan akun yang bisa membaca tabel induk dan membuat view di schema silver. Jika memakai mode transaksi manual, lakukan commit.
+
+View `silver_promas."Outstanding"` menampilkan semua baris dengan `as_of_date` terbesar di bronze. Jika bronze kosong, view juga kosong. Setelah partisi yang lebih baru di-commit, query berikutnya dalam transaksi baru langsung membaca tanggal tersebut. Skrip cukup dijalankan sekali per database dan bisa dijalankan ulang jika kolom baru ditambahkan di akhir tabel induk.
+
+Untuk memeriksa tanggal dan jumlah baris yang tampil, jalankan
+
+```sql
+SELECT as_of_date, COUNT(*)
+FROM silver_promas."Outstanding"
+GROUP BY as_of_date;
+```
+
 ## Persiapan sebelum penarikan pertama
 
 Jika sudah menyelesaikan panduan pindah laptop, cukup isi `AS_OF_DATE` untuk mode development dan jalankan `date_control.py` sebelum uji pertama. Pada alur manual berikut, `create_table.py` hanya menyiapkan induk `Outstanding`. Untuk menyiapkan ketiga tabel lokal sekaligus, gunakan langkah 3 di atas.
