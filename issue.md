@@ -1,18 +1,23 @@
-# V3 Tahap 1 — Buat view Outstanding untuk tanggal terbaru di silver
+# V3 Tahap 2 — Uji integrasi ETL dan view Outstanding di development
 
-Pengguna laporan perlu melihat seluruh data Outstanding untuk tanggal terbaru yang sudah tersedia di bronze. Histori harian tetap tersimpan di `bronze_promas."Outstanding"`.
+Pastikan `bronze_promas."Outstanding"` menyimpan histori harian dan view `silver_promas."Outstanding"` dari #22 menampilkan seluruh baris untuk `as_of_date` terbaru yang sudah di-commit.
 
-## Langkah pengerjaan
+## Persiapan
 
-- [ ] Buat view PostgreSQL `silver_promas."Outstanding"` yang membaca tabel induk `bronze_promas."Outstanding"`.
-- [ ] Cari tanggal terbesar dengan `MAX(as_of_date)` dari seluruh data di tabel induk.
-- [ ] Tampilkan semua kolom dan semua baris yang memiliki `as_of_date` sama dengan tanggal tersebut.
+- [ ] Gunakan `DB_ENV=development` dan pastikan koneksi mengarah ke `datamart_dev`.
+- [ ] Pilih empat tanggal uji yang belum dimuat, urut dari paling lama (A) sampai paling baru (D). Pastikan B dan C lebih baru dari tanggal terakhir di bronze. Gunakan data uji dengan beberapa baris per tanggal.
+
+## Skenario pengujian
+
+Jalankan skenario berikut secara berurutan. Periksa hasil dari koneksi kedua setelah setiap proses selesai.
+
+- [ ] **Muat B.** Jalankan ETL sampai partisi terpasang dan transaksi berhasil di-commit. Pastikan B ada di bronze dan silver hanya menampilkan B.
+- [ ] **Muat C.** Pastikan B dan C ada di bronze. Silver otomatis menampilkan seluruh baris C.
+- [ ] **Simulasikan staging gagal untuk D.** Buat validasi staging gagal sebelum attach partition. Pastikan D tidak muncul di bronze dan silver tetap menampilkan C.
+- [ ] **Muat tanggal lama A (backfill).** Pastikan A, B, dan C ada di bronze. Silver tetap menampilkan C meskipun A dimuat paling akhir.
 
 ## Kriteria penerimaan
 
-- [ ] Jika bronze kosong, view menghasilkan nol baris.
-- [ ] Jika bronze berisi data 10 dan 11 Januari, silver hanya menampilkan data 11 Januari. Jumlah barisnya sama dengan jumlah baris tanggal 11 Januari di bronze.
-- [ ] Setelah ETL memasang partisi 12 Januari dan berhasil melakukan commit, pembacaan berikutnya otomatis menampilkan data 12 Januari tanpa membuat ulang view.
-- [ ] Jika ETL gagal sebelum commit atau memuat ulang tanggal yang lebih lama, silver tetap menampilkan tanggal terbaru yang tersedia di bronze.
-
-Pengujian integrasi di development dilakukan pada V3 Tahap 2.
+- [ ] Pada setiap skenario, silver hanya berisi satu tanggal yang sama dengan `MAX(as_of_date)` di bronze.
+- [ ] Jumlah dan isi baris silver sama persis dengan baris bronze untuk tanggal tersebut. Periksa selisih data dari kedua arah.
+- [ ] Catat status ETL, tanggal yang tampil, jumlah baris, dan hasil perbandingan untuk setiap skenario tanpa menyertakan data nasabah.
