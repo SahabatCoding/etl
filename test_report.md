@@ -131,3 +131,28 @@ Pengukuran di PostgreSQL development memakai tabel terpisah, 345.725 baris sinte
 Target di bawah satu menit tercapai pada uji lokal. Acuan produksi sebelumnya sekitar 280 detik. Beban jaringan, server dan isi baris produksi berbeda sehingga durasi produksi 6C masih perlu diukur dari log penarikan berikutnya. Pengujian ini tidak mengakses MySQL produksi.
 
 Uji integrasi development untuk COPY, staging dan checkpoint lulus. Selisih saldo yang sengaja dibuat menggagalkan dry run dan replace sebelum attach. Koneksi kedua memastikan partisi lama tetap utuh. Uji resume menolak perubahan pada bagian sumber yang sudah disimpan. Uji jalur normal memastikan fungsi pembacaan ulang staging untuk SHA-256 tidak dipanggil.
+
+## V4 Tahap 1 — Satu transaksi per percobaan (#25)
+
+### Pengukuran awal dan biaya mengulang
+
+Uji lokal di `datamart_dev` menggunakan `main.main()` dengan cursor sintetis sebagai pengganti MySQL. Waktu meliputi pembuatan baris di Python, monitoring terpisah, COPY, validasi dan penyelesaian transaksi PostgreSQL. Durasi query dan transfer jaringan MySQL berada di luar pengukuran ini.
+
+Gunakan 1.000.000 baris dengan 79 kolom, 20 batch masing-masing 50.000 baris. Isi `idGadai` dari 1 sampai 1.000.000, `tanggalCair` dan `as_of_date` 2000-01-02, `produk` TEST, `pokokAwal` 100, `saldoPokok` 80, `saldoBunga` 5 dan kolom lain NULL. Gunakan tabel induk kosong terpisah per versi. Matikan dry run, replace, resume dan retry otomatis.
+
+Pada percobaan pertama, salin baris ke-999.999 ke posisi terakhir untuk memicu kegagalan di batch 20. Koneksi kedua melihat nol baris di induk. Ulangi dari batch pertama dengan ID terakhir yang benar. Setelah commit, koneksi kedua melihat 1.000.000 baris.
+
+| Versi | Sampai gagal (detik) | Tambahan untuk mengulang (detik) | Total (detik) | RAM puncak proses (MiB) |
+|---|---:|---:|---:|---:|
+| Sebelum V4 (`3741c70`) | 64,856 | 32,740 | 97,596 | 138,6 |
+| V4 Tahap 1 | 8,786 | 9,988 | 18,774 | 138,8 |
+
+Setiap versi diukur satu kali dengan `perf_counter` dan proses Python baru. RAM memakai `psutil.Process().memory_info().peak_wset` untuk kedua percobaan dalam proses yang sama. Versi lama menolak urutan ID saat membaca batch terakhir. V4 mendeteksi duplikasi lewat batasan unik saat COPY. Hasil ini merupakan acuan lokal untuk pengujian berikutnya.
+
+### Uji transaksi
+
+Jalankan `python -m unittest discover -q` dan `python integration_transaction.py` dengan `DB_ENV=development` dan mapping tersedia. Seluruh 127 unit test lulus. Uji integrasi memakai tiga baris dalam dua batch, tabel acak, dan koneksi pemeriksa terpisah.
+
+- Commit menyimpan seluruh baris sekaligus. Selama setiap pembacaan batch, koneksi kedua hanya melihat isi awal. Tanggal yang sudah terisi menghasilkan `SKIP`.
+- Dry run untuk attach dan replace membatalkan perubahan data. Selisih SUM saldoPokok yang disengaja setelah batch terakhir menghasilkan `FAILED` dan rollback. Isi dan identitas partisi lama tetap sama. Staging dan backup percobaan tidak tersisa.
+- Monitoring mencatat status, mode, jumlah batch dan jumlah baris setelah rollback. Commit berhasil saat tabel checkpoint belum ada dan saat tabel uji berisi checkpoint lama dikunci eksklusif. ID 1 sampai 3 tetap dimuat meski checkpoint menunjukkan ID 2. Isi checkpoint tetap sama.

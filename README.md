@@ -221,7 +221,13 @@ WHERE as_of_date = DATE '2026-12-27';
 
 Kode keluar 0 mencakup SKIP, uji yang lulus dan commit sukses. Kode 1 menandakan gagal, 2 untuk UNKNOWN atau argumen CLI yang ditolak, 130 untuk interupsi sebelum commit. Baca status di log. Validasi teknis belum memverifikasi rumus saldo. Bandingkan nominal dengan laporan bisnis tepercaya untuk tanggal yang sama.
 
-## V2 Tahap 3B - Resume dan checkpoint
+## V4 Tahap 1 - Satu transaksi per percobaan
+
+`main.py` memulai setiap percobaan dari batch pertama. Lock tanggal, staging, seluruh COPY, validasi, dan attach atau replace berada dalam satu transaksi PostgreSQL. Commit dilakukan sekali setelah verifikasi. Dry run membatalkan transaksi data. Monitoring memakai koneksi terpisah sehingga riwayat tetap tersedia setelah rollback.
+
+Selama transisi, simpan tabel dan histori lama. ETL mengabaikan `SOURCE_SNAPSHOT_VERIFIED` dan checkpoint lama. Jika status commit `UNKNOWN`, periksa partisi tujuan sebelum mengulang. Untuk menguji alur ini di `datamart_dev`, jalankan `python integration_transaction.py` dengan `DB_ENV=development`.
+
+## V2 Tahap 3B - Resume dan checkpoint (arsip sebelum V4)
 
 Penarikan dengan commit menyimpan staging dan checkpoint dalam satu transaksi per batch. Kunci sesi PostgreSQL menjaga tanggal selama proses aktif. Setelah semua batch valid, attach atau replace dan penghapusan checkpoint dilakukan dalam satu transaksi. Mode `DRY_RUN` tetap memakai alur rollback tanpa checkpoint.
 

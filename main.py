@@ -1,4 +1,4 @@
-"""ETL Outstanding V2 Tahap 3A. Mode uji aktif secara default."""
+"""ETL Outstanding V4. Satu transaksi data per percobaan. Mode uji aktif secara default."""
 import argparse
 import logging
 
@@ -8,8 +8,7 @@ import psutil
 
 import mapping
 import monitoring
-from config import ConfigError, read_batch_config, read_dry_run, read_replace, read_retry_config, read_flag
-from checkpoint import RestartSource, run_batches
+from config import ConfigError, read_batch_config, read_dry_run, read_replace, read_retry_config
 from create_table import ValidationError, load_columns
 from date_control import locked_date, resolve_date
 from extract import ColumnMismatch, batches, open_source
@@ -18,7 +17,7 @@ from retry import Retryable, run_with_retry, transient_reason
 
 
 def run_once(position, replace, dry_run, limit):
-    with locked_date(position, replace, session=not dry_run) as (connection, check):
+    with locked_date(position, replace, session=False) as (connection, check):
         logging.info("%s | Tanggal posisi %s | %s", check.status, position, check.reason)
         if check.status not in ("READY", "REPLACE"):
             return check, None
@@ -27,47 +26,11 @@ def run_once(position, replace, dry_run, limit):
         columns = load_columns(mapping.OUTPUT)
         names = [column[0] for column in columns]
         logging.info("Batch %d | Kolom %d", size, len(names))
-        if not dry_run:
-            allow_resume = read_flag("SOURCE_SNAPSHOT_VERIFIED", "false")
-            reset = False
-            while True:
-                failure = None
-                count = None
-                try:
-                    with open_source(position, names, timeout, ordered=True) as cursor:
-                        try:
-                            count = run_batches(connection, columns, batches(cursor, size), position,
-                                                replace=check.status == "REPLACE",
-                                                allow_resume=allow_resume, reset=reset)
-                        except BaseException as error:
-                            failure = error
-                            raise
-                    from validate import Validation
-                    return check, Validation(position, source=count, destination=count,
-                                             duplicate=False, complete=True, transaction="COMMITTED")
-                except Exception as error:
-                    if count is not None:
-                        logging.warning("Commit berhasil, penutupan sumber gagal (%s)", type(error).__name__)
-                        from validate import Validation
-                        return check, Validation(position, source=count, destination=count,
-                                                 duplicate=False, complete=True, transaction="COMMITTED")
-                    if failure is not None and error is not failure:
-                        raise failure from None
-                    if isinstance(error, RestartSource):
-                        if reset:
-                            raise
-                        logging.warning("Checkpoint atau sumber berubah | Mulai ulang %s", position)
-                        reset = True
-                        continue
-                    reason = transient_reason(error)
-                    if reason:
-                        connection.rollback()
-                        raise Retryable(f"{reason}, rollback berhasil") from None
-                    raise
+        report = None
         loading = False
         failure = None
         try:
-            with open_source(position, names, timeout, limit=limit) as cursor:
+            with open_source(position, names, timeout, limit=limit, ordered=not dry_run) as cursor:
                 loading = True
                 try:
                     report = copy_batches(connection, columns, batches(cursor, size), position,
@@ -76,6 +39,9 @@ def run_once(position, replace, dry_run, limit):
                     failure = error
                     raise
         except Exception as error:
+            if report is not None and report.transaction == "COMMITTED":
+                logging.warning("Commit berhasil, penutupan sumber gagal (%s)", type(error).__name__)
+                return check, report
             # SSCursor bisa gagal lagi saat menutup stream yang terputus.
             if failure is not None and error is not failure:
                 raise failure from None
@@ -176,7 +142,7 @@ def main(limit=None):
                       getattr(monitor, "outcome", "SUCCESS") if result == 0 else "FAILED")
             monitor.update(status=status, message={
                 "FAILED": getattr(monitor, "failure_reason", None) or "Proses gagal atau dihentikan. Periksa log aman.",
-                "UNKNOWN": "Periksa data tujuan dan checkpoint sebelum mengulang."
+                "UNKNOWN": "Periksa data tujuan sebelum mengulang."
             }.get(status))
             monitor.close()
         monitoring.active.reset(token)

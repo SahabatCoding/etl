@@ -2,10 +2,11 @@
 import os
 import unittest
 from datetime import date
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
 import config
 import extract
+import load
 import main
 import mapping
 from date_control import DateCheck
@@ -112,14 +113,19 @@ class ExtractTests(unittest.TestCase):
 
     def test_success_after_commit(self):
         os.environ["DRY_RUN"] = "false"
-        self.copy = self.enterContext(patch("main.run_batches", return_value=2))
+        self.copy.return_value = Validation(self.position, source=2, destination=2, duplicate=False,
+                                            complete=True, transaction="COMMITTED")
+        self.connect.return_value.close.side_effect = ConnectionResetError()
         with self.assertLogs(level="INFO") as logs:
             self.assertEqual(main.main(), 0)
-        self.assertFalse(self.copy.call_args.kwargs["allow_resume"])
+        self.lock.assert_called_once_with(self.position, False, session=False)
+        self.assertEqual(self.copy.call_args.kwargs, {"dry_run": False, "replace": False})
+        self.copy.assert_called_once()
+        self.assertIn("penutupan sumber gagal", str(logs.output))
         self.assertIn("SUCCESS", str(logs.output))
 
     def test_disconnected_stream_is_discarded_and_retried(self):
-        postgres = Mock()
+        postgres = MagicMock(autocommit=False)
         self.check.return_value = (postgres, DateCheck("READY", self.position, "test"))
         self.enterContext(patch.dict(os.environ, DRY_RUN="false", RETRY_ENABLED="true",
                                      MAX_RETRIES="1", RETRY_DELAY="1"))
@@ -138,18 +144,21 @@ class ExtractTests(unittest.TestCase):
         self.enterContext(patch.object(mysql, "cursor", return_value=cursor))
         self.enterContext(patch.object(cursor, "execute"))
         self.connect.side_effect = [mysql, self.connect.return_value]
-        self.cursor.fetchmany.side_effect = [[(), ()], []]
-
-        def consume(connection, columns, rows, position, **options):
-            return sum(map(len, rows))
-
-        run_batches = self.enterContext(patch("main.run_batches", side_effect=consume))
+        values = {"as_of_date": self.position, "tanggalCair": self.position, "idGadai": 1}
+        self.cursor.fetchmany.side_effect = [[tuple(values.get(name) for name in mapping.EXPECTED)], []]
+        self.copy.side_effect = load.copy_batches
+        self.enterContext(patch("load.create_staging", return_value="stg_test"))
+        self.enterContext(patch("load.publish", return_value=None))
+        postgres.cursor.return_value.__enter__.return_value.fetchone.return_value = (
+            1, None, None, None, 0, 1, 1
+        )
         with self.assertLogs(level="INFO") as logs:
             status = main.main()
         self.assertEqual(status, 0, logs.output)
         self.assertIn("MySQL 2013", str(logs.output))
         self.assertIn("SUCCESS", str(logs.output))
-        self.assertEqual(run_batches.call_count, 2)
+        self.assertEqual(self.copy.call_count, 2)
+        postgres.commit.assert_called_once()
         postgres.rollback.assert_called_once()
         self.assertFalse(result.unbuffered_active)
         self.assertIsNone(result.connection)
@@ -158,7 +167,7 @@ class ExtractTests(unittest.TestCase):
 
     def test_unknown_no_retry(self):
         os.environ["DRY_RUN"] = "false"
-        self.copy = self.enterContext(patch("main.run_batches", side_effect=main.CommitUnknown()))
+        self.copy.side_effect = main.CommitUnknown()
         with self.assertLogs(level="INFO") as logs:
             self.assertEqual(main.main(), 2)
         self.copy.assert_called_once()
